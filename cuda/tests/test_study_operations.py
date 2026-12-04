@@ -6,6 +6,7 @@ draws, readings, trace summary and check before timing. The times the operations
 return are only checked for shape and sign here, and these tests make no speed claim.
 """
 import importlib.util
+import json
 import math
 from pathlib import Path
 
@@ -78,7 +79,7 @@ def switch_for_width(width):
 @pytest.mark.parametrize("admission", (SERIAL, PARALLEL))
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_admission_study_returns_one_positive_host_time_per_repeat(dtype, admission, with_upstream):
-    # 3000 entries at width 16 give a grid of more than one block on the parallel path.
+    # 2912 entries, or 2976 with the upstream gradient, give a grid of two blocks on the parallel path.
     values, logits, offsets, upstream = batch([40, 0, 130, 1], 16, dtype, seed=74001)
     times = admission_study(values, logits, offsets, upstream if with_upstream else None, admission, 7)
     assert times.dtype == torch.float64 and times.device.type == "cpu" and times.shape == (7,)
@@ -115,7 +116,7 @@ def test_admission_study_refuses_its_arguments_before_reading_contents():
         admission_study(values, logits, offsets, upstream, SERIAL, 1001)
     with pytest.raises(RuntimeError, match="repeats must be in"):
         admission_study(values, logits, offsets, upstream, SERIAL, -1)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="grad_output must have shape"):
         admission_study(values, logits, offsets, upstream[:1], SERIAL, 3)
 
 
@@ -136,8 +137,9 @@ def test_backward_study_gives_the_route_gradients_and_a_time_per_launch(dtype, k
 
 
 @pytest.mark.parametrize("switch_length", (0, 4096))
-def test_backward_study_takes_either_path_of_the_adaptive_kernel_on_request(switch_length):
-    # Switch 0 sends every group to the block path and 4096 every group to the warp path.
+def test_backward_study_accepts_either_end_of_the_switch(switch_length):
+    # Switch 0 asks for the block path in every group and 4096 for the warp path. The
+    # results cannot show which path ran, only that both ends give float64 results.
     width = 5
     values, logits, offsets, upstream = batch([1, 2, 31, 300], width, torch.float64, seed=74006)
     grad_values, grad_logits, _ = backward_study(upstream, values, logits, offsets, ADAPTIVE,
@@ -235,6 +237,21 @@ def test_a_trace_summary_names_each_part_of_a_step(study):
     assert step["device_busy_us"] == 20.0 and step["host_time_between_device_work_us"] == 30.0
     assert study.summarize_trace(events[:1]) == {
         "cuda_activity": False, "note": "The trace holds no CUDA activity, so the study goes on without it."}
+
+
+def test_timelines_write_one_clean_new_trace_per_route(study, tmp_path):
+    # One warmup on a small shape, written to a temporary folder. This tests the export, not the study.
+    case = next(case for case in study.make_cases(torch.device("cuda", 0)) if case["name"] == "singletons")
+    result = study.timelines(case, {"warmup": 1}, tmp_path / "record.json")
+    assert set(result["routes"]) == {"O", "P", "C"}
+    for entry in result["routes"].values():
+        text = (tmp_path / entry["trace"]).read_text(encoding="utf-8")
+        assert "traceName" not in json.loads(text) and not study.LOCAL_PATH.search(text)
+        assert entry["cuda_activity"] and len(entry["steps"]) == study.TIMELINE_STEPS
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted(
+        entry["trace"] for entry in result["routes"].values())
+    with pytest.raises(FileExistsError):
+        study.timelines(case, {"warmup": 1}, tmp_path / "record.json")
 
 
 @pytest.mark.parametrize("name", ("singletons", "skewed"))

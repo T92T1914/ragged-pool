@@ -25,6 +25,7 @@ import platform
 import re
 import shutil
 import sys
+import tempfile
 import time
 
 import torch
@@ -505,15 +506,19 @@ def timelines(case, plan, output):
                     with record_function(f"study step {index}"):
                         step(leaf_values, leaf_logits, offsets, upstream)
                         torch.cuda.synchronize()
-        trace = output.with_name(f"{output.stem}-trace-{name}.json")
-        profiler.export_chrome_trace(str(trace))
-        document = json.loads(trace.read_text(encoding="utf-8"))
-        # The trace names the file it was written to. Local paths stay out of the evidence.
+        # The profiler writes the raw trace, which names its own file, into a temporary
+        # folder. Only the cleaned text reaches the folder of the record, as a new file.
+        with tempfile.TemporaryDirectory() as folder:
+            raw = Path(folder) / "trace.json"
+            profiler.export_chrome_trace(str(raw))
+            document = json.loads(raw.read_text(encoding="utf-8"))
         document.pop("traceName", None)
         text = json.dumps(document, separators=(",", ":"))
         if LOCAL_PATH.search(text):
             raise AssertionError(f"The {name} trace still holds a local path")
-        trace.write_text(text + "\n", encoding="utf-8")
+        trace = output.with_name(f"{output.stem}-trace-{name}.json")
+        with trace.open("x", encoding="utf-8") as stream:
+            stream.write(text + "\n")
         result[name] = {"trace": trace.name, "trace_sha256": sha256(trace.read_bytes()).hexdigest(),
                         **summarize_trace(document.get("traceEvents", []))}
     return {"case": case["name"], "steps_per_route": TIMELINE_STEPS, "routes": result}
@@ -567,7 +572,8 @@ def counter_permission():
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
             value, _ = winreg.QueryValueEx(key, "RmProfilingAdminOnly")
     except OSError:
-        return "RmProfilingAdminOnly is not set, so the driver default holds and the counters need an administrator"
+        return ("RmProfilingAdminOnly is not set under NVTweak, so this script found no setting that opens the "
+                "counters to every user")
     return f"RmProfilingAdminOnly is {value}, so the counters are {'open to every user' if value == 0 else 'for administrators only'}"
 
 
@@ -620,6 +626,7 @@ def run(arguments):
             "conditions": FS.conditions(arguments.busy_limit),
             "load_with_each_sample": "NVML through ctypes after the second clock read of each complete call and "
                                      "step sample, and after each block of admission and backward kernel samples, "
+                                     "because those samples are taken inside one call of the study operation, "
                                      "in load_utilization_percent and load_memory_used_mib, -1 where NVML refused a "
                                      "reading. NVML's utilization is the share of its own recent sampling period, "
                                      "not of the sample.",
@@ -646,8 +653,12 @@ def run(arguments):
                                "and round. B0 is the existing kernel, B1 the adaptive one with the switch pool uses.",
             "while_timing": "garbage collection off, inference mode except in the step, one intraop and one "
                             "interop thread",
-            "timelines": f"{TIMELINE_STEPS} profiled steps of each route on {TIMELINE_CASE} after its warmups, "
-                         "with CPU and CUDA activity, one Chrome trace per route beside this record",
+            "timelines": f"{TIMELINE_STEPS} profiled steps of each route on {TIMELINE_CASE} after its warmups "
+                         "and after every timed scope of every case, with CPU and CUDA activity, one Chrome trace "
+                         "per route beside this record. In each step's summary, memset counts every gpu_memset in "
+                         "the step, PyTorch's own included, kernels are named by the identifiers in their mangled "
+                         "names, and host_time_between_device_work_us is the step's span minus the time any device "
+                         "work ran, not one gap between two kernels.",
             "relations": {"<": "left median more than 10 percent below the right",
                           "~": "medians within 10 percent of the smaller",
                           "chains": "every pair a chain implies is judged, see judge in forward_study.py"},
@@ -675,8 +686,6 @@ def run(arguments):
             entry["device_before"] = FS.nvidia_smi(FS.DEVICE_STATE)
             complete = time_complete(case, plan, references, expected, nvml)
             step = time_step(case, plan, references, expected, nvml)
-            if case["name"] == TIMELINE_CASE:
-                record["timelines"] = timelines(case, plan, arguments.output)
             admission = time_admission(case, plan, nvml)
             kernel = time_backward_kernel(case, plan, references, expected, nvml)
             entry.update({"complete_call": complete, "step": step, "admission": admission, "backward_kernel": kernel})
@@ -699,6 +708,9 @@ def run(arguments):
         record["cases"].append(entry)
     nvml.close()
     if not arguments.check_only:
+        # After every timed scope of every case, with its own warmups.
+        record["timelines"] = timelines(next(case for case in cases if case["name"] == TIMELINE_CASE),
+                                        plan, arguments.output)
         record["numeric_predictions"] = numeric_predictions(record["cases"])
         judged = [p for case in record["cases"] for p in case["prediction"].values() if p is not None]
         judged += [share for case in record["cases"] for share in case["admission_share"].values()]
