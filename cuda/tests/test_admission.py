@@ -206,6 +206,47 @@ def test_a_fault_anywhere_in_a_grid_of_many_blocks_is_refused_the_same_way(array
         assert_same_refusal(values, logits, offsets, upstream, message)
 
 
+def admission_blocks(entries):
+    """The grid of the parallel check, as pool.cu sizes it."""
+    return max(1, min(512, -(-entries // 2048)))
+
+
+@pytest.mark.parametrize("backward", (False, True))
+def test_a_fault_read_by_the_last_block_of_the_grid_is_refused_the_same_way(backward):
+    # In a grid stride loop entry i goes to thread i % stride, so the last
+    # thread of the grid reads entry stride - 1. Only the values array of
+    # this shape is long enough to reach it, in forward and in backward.
+    lengths, width, dtype = LARGE
+    values, logits, offsets, upstream = batch(lengths, width, dtype, seed=72945)
+    stride = admission_blocks(items(len(lengths), sum(lengths), width, backward)) * 256
+    assert stride - 1 < values.numel()
+    values.view(-1)[stride - 1] = float("nan")
+    call = (lambda admission: route_backward(upstream, values, logits, offsets, admission)) if backward         else (lambda admission: route_forward(values, logits, offsets, admission))
+    found = {admission: refusal(lambda: call(admission)) for admission in ADMISSIONS}
+    assert found[SERIAL] == found[PARALLEL], found
+    assert found[PARALLEL] is not None and CONTENTS in found[PARALLEL][1], found
+    valid_after_refusal()
+
+
+@pytest.mark.parametrize("position", ("last block", "last entry"))
+def test_a_bad_tangent_in_a_grid_of_many_blocks_is_refused(position):
+    # JVP checks its tangents with the admission this process chose, so the
+    # suite run with RAGGED_POOL_CUDA_ADMISSION=parallel covers the tangent
+    # check's grid of 34 blocks here.
+    lengths, width, dtype = LARGE
+    values, logits, offsets, _ = batch(lengths, width, dtype, seed=72947)
+    dvalues, dlogits = torch.zeros_like(values), torch.zeros_like(logits)
+    entries = dvalues.numel() + dlogits.numel()
+    assert admission_blocks(entries) == 34
+    index = admission_blocks(entries) * 256 - 1 if position == "last block" else dvalues.numel() - 1
+    dvalues.view(-1)[index] = float("inf")
+    jvp = torch.ops.ragged_pool_cuda._jvp.default
+    with pytest.raises(RuntimeError, match="tangents must be finite"):
+        jvp(values, logits, offsets, dvalues, dlogits)
+    dvalues.view(-1)[index] = 0.0
+    assert bool(torch.isfinite(jvp(values, logits, offsets, dvalues, dlogits)).all())
+
+
 def shape_with_items(target, backward):
     """Groups, items and width whose admission reads exactly target entries."""
     for groups in range(1, 9):
