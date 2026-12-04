@@ -1,10 +1,13 @@
-"""The two private study operations of COMPLETE_CALL.md, checked for values and refusals.
+"""The two private study operations of COMPLETE_CALL.md and the study script's own logic.
 
 `_admission_study` and `_backward_study` exist for `examples/complete_call_study.py`.
-These tests check what they return and what they refuse. The times they return
-are only checked for shape and sign here, and these tests make no speed claim.
+These tests check what they return and what they refuse, and the script's tables,
+draws, readings, trace summary and check before timing. The times the operations
+return are only checked for shape and sign here, and these tests make no speed claim.
 """
+import importlib.util
 import math
+from pathlib import Path
 
 import pytest
 import torch
@@ -164,3 +167,79 @@ def test_backward_study_of_empty_groups_times_launches_that_do_nothing():
     upstream = torch.zeros(3, 3, device="cuda")
     grad_values, grad_logits, times = backward_study(upstream, values, logits, offsets, ADAPTIVE, 32, 4)
     assert grad_values.shape == (0, 3) and grad_logits.shape == (0,) and times.shape == (5,)
+
+
+STUDY_SOURCE = Path(__file__).resolve().parents[1] / "examples" / "complete_call_study.py"
+
+
+@pytest.fixture(scope="module")
+def study():
+    spec = importlib.util.spec_from_file_location("cuda_complete_call_study_tests", STUDY_SOURCE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_every_prediction_table_covers_the_fourteen_shapes_of_the_forward_study(study):
+    names = {entry[0] for entry in study.FS.CPU_CASES + study.FS.BOUND_CASES}
+    assert len(names) == 14
+    for table in (study.FORWARD_PREDICTIONS, study.STEP_PREDICTIONS, study.BACKWARD_KERNEL_PREDICTIONS,
+                  study.FORWARD_STUDY_DATA_SHA256):
+        assert set(table) == names
+    for chain, *ranges in study.FORWARD_PREDICTIONS.values():
+        assert sorted(chain.split()[0::2]) == ["C", "O", "P"]
+        assert all(0 <= low <= high <= 100 for low, high in ranges)
+    assert all(sorted(chain.split()[0::2]) == ["C", "O", "P"] for chain in study.STEP_PREDICTIONS.values())
+    assert [name for name, chain in study.BACKWARD_KERNEL_PREDICTIONS.items() if chain is None] == ["empty_batch"]
+
+
+def test_the_draws_are_the_forward_study_data(study):
+    cases = study.make_cases(torch.device("cpu"))
+    assert [case["data_sha256"] for case in cases] == [study.FORWARD_STUDY_DATA_SHA256[case["name"]] for case in cases]
+
+
+@pytest.mark.parametrize("p, o, exactly, with_band", (
+    (10.0, 10.0, False, True),     # A tie fails the exact reading.
+    (10.0, 10.05, True, True),
+    (11.0, 10.0, False, True),     # 10 percent above O still passes with the band.
+    (11.15, 10.0, False, False),   # O is more than 10 percent below P.
+))
+def test_both_readings_of_no_slower(study, p, o, exactly, with_band):
+    reading = study.default_readings({"P": p, "O": o})
+    assert (reading["exactly"], reading["with_band"]) == (exactly, with_band)
+
+
+def test_a_trace_summary_names_each_part_of_a_step(study):
+    events = [
+        {"ph": "X", "cat": "user_annotation", "name": "study step 0", "ts": 100.0, "dur": 50.0},
+        {"ph": "X", "cat": "gpu_memset", "name": "Memset (Device)", "ts": 105.0, "dur": 1.0},
+        {"ph": "X", "cat": "kernel", "name": "_ZN12_GLOBAL__N_126validate_contents_parallelIfEEvPKT_",
+         "ts": 106.0, "dur": 3.0},
+        {"ph": "X", "cat": "gpu_memcpy", "name": "Memcpy DtoH (Device -> Pageable)", "ts": 108.0, "dur": 2.0},
+        {"ph": "X", "cat": "kernel", "name": "_ZN12_GLOBAL__N_121pool_forward_adaptiveIfEEvPKT_",
+         "ts": 120.0, "dur": 10.0},
+        {"ph": "X", "cat": "kernel", "name": "_ZN12_GLOBAL__N_122pool_backward_adaptiveIfEEvPKT_",
+         "ts": 135.0, "dur": 5.0},
+        {"ph": "X", "cat": "cuda_runtime", "name": "cudaStreamSynchronize", "ts": 107.0, "dur": 4.0},
+        {"ph": "X", "cat": "kernel", "name": "outside the step", "ts": 400.0, "dur": 9.0},
+    ]
+    summary = study.summarize_trace(events)
+    assert summary["cuda_activity"]
+    (step,) = summary["steps"]
+    assert step["parts"]["memset"] == {"count": 1, "total_us": 1.0}
+    assert step["parts"]["parallel check"] == {"count": 1, "total_us": 3.0}
+    assert step["parts"]["device to host copy"] == {"count": 1, "total_us": 2.0}
+    assert step["parts"]["adaptive forward"]["count"] == 1 and step["parts"]["adaptive backward"]["count"] == 1
+    assert step["parts"]["host cudaStreamSynchronize"] == {"count": 1, "total_us": 4.0}
+    # The check and the copy overlap by one microsecond, so the device is busy 5 + 10 + 5.
+    assert step["device_busy_us"] == 20.0 and step["host_time_between_device_work_us"] == 30.0
+    assert study.summarize_trace(events[:1]) == {
+        "cuda_activity": False, "note": "The trace holds no CUDA activity, so the study goes on without it."}
+
+
+@pytest.mark.parametrize("name", ("singletons", "skewed"))
+def test_the_check_before_timing_passes_on_small_shapes(study, name):
+    cases = {case["name"]: case for case in study.make_cases(torch.device("cuda", 0))}
+    record, references, _ = study.check_case(cases[name])
+    assert record["B1_repeat_identical_bytes"]
+    assert set(references) == {"complete_call", "step", "backward_kernel"}
