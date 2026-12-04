@@ -13,6 +13,7 @@ import sys
 import pytest
 import torch
 
+import ragged_pool_cuda  # noqa: F401  Loads the operations this file calls through torch.ops.
 
 
 SERIAL, PARALLEL = 0, 1
