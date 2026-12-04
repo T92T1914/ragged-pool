@@ -10,6 +10,8 @@ import sys
 import pytest
 import torch
 
+import ragged_pool_cuda  # noqa: F401  Loads the operations this file calls through torch.ops.
+
 
 DTYPES = (torch.float32, torch.float64)
 SERIAL, PARALLEL = 0, 1
@@ -160,18 +162,22 @@ def test_a_single_item_gets_its_upstream_row_and_a_zero_logit_gradient(dtype):
 
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_values_at_the_bound_stay_inside_the_tolerance(dtype):
-    # Near magnitude 1000 the centered dot product keeps the cancellation small.
-    values, logits, offsets, upstream = batch([5, 70, 300], 33, dtype, seed=73400, scale=1000.0)
-    values = values.clamp(-1000, 1000)
-    logits = logits.clamp(-1000, 1000)
-    upstream = upstream.clamp(-1000, 1000)
-    gradients = route_backward(upstream, values, logits, offsets, SERIAL, ADAPTIVE)
-    expected = oracle(upstream, values, logits, offsets)
-    for actual, wanted, tensor in zip(gradients, expected, (values, logits)):
-        scale = wanted.abs().max().item()
-        limits = tolerance(dtype)
-        torch.testing.assert_close(actual.cpu(), wanted.to(dtype), rtol=limits["rtol"],
-                                   atol=max(limits["atol"], scale * limits["rtol"]))
+    # Every entry near magnitude 1000. The default tolerances hold for both
+    # gradients in float32 and for grad_values in float64. In float64 a logit
+    # gradient whose centered differences nearly cancel keeps the rounding of
+    # y, a few units in the last place of 1000 in each of the D columns, each
+    # weighted by an upstream entry up to 1000, so it gets that absolute bound.
+    width = 33
+    values, logits, offsets, upstream = batch([5, 70, 300], width, dtype, seed=73400, scale=1000.0)
+    grad_values, grad_logits = route_backward(upstream, values, logits, offsets, SERIAL, ADAPTIVE)
+    expected_values, expected_logits = oracle(upstream, values, logits, offsets)
+    torch.testing.assert_close(grad_values.cpu(), expected_values.to(dtype), **tolerance(dtype))
+    limits = tolerance(dtype)
+    if dtype == torch.float64:
+        unit = 1000.0 - torch.nextafter(torch.tensor(1000.0, dtype=torch.float64),
+                                         torch.tensor(0.0, dtype=torch.float64)).item()
+        limits = {"rtol": limits["rtol"], "atol": 8 * width * 1000.0 * unit}
+    torch.testing.assert_close(grad_logits.cpu(), expected_logits.to(dtype), **limits)
 
 
 class AdaptiveRoute(torch.autograd.Function):
@@ -184,8 +190,8 @@ class AdaptiveRoute(torch.autograd.Function):
 
     @staticmethod
     def backward(ctx, upstream):
-        if upstream is None:
-            return None, None, None
+        # autograd.Function turns an undefined gradient into zeros by default,
+        # so gradcheck's undefined gradient check reaches the kernel as zeros.
         values, logits, offsets = ctx.saved_tensors
         grad_values, grad_logits = route_backward(upstream.contiguous(), values, logits, offsets,
                                                   PARALLEL, ADAPTIVE)

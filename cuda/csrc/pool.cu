@@ -612,6 +612,9 @@ __global__ void __launch_bounds__(kAdaptiveThreads) pool_backward_adaptive(
   const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
   const int lanes = row_lanes(width);
   const int column = lane % lanes;
+  // The warp path needs only warp 0, which never reaches a block barrier.
+  const bool warp_path = length <= switch_length;
+  if (warp_path && threadIdx.x >= 32) return;
   double g[4], y[4];
 #pragma unroll
   for (int c = 0; c < 4; ++c) {
@@ -619,8 +622,7 @@ __global__ void __launch_bounds__(kAdaptiveThreads) pool_backward_adaptive(
     g[c] = d < width ? static_cast<double>(grad[group * width + d]) : 0.0;
   }
   double* weights = shared;
-  if (length <= switch_length) {
-    if (threadIdx.x >= 32) return;
+  if (warp_path) {
     group_weights_warp(logits, start, length, weights);
     // After the butterfly over the slots every lane holds y for its columns.
     for (int c = 0; c < 4; ++c) y[c] = 0.0;
