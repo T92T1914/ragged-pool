@@ -312,8 +312,9 @@ __global__ void pool_forward(const scalar_t* values, const scalar_t* logits,
 }
 
 // The adaptive forward kernel. FORWARD_KERNEL.md gives the design and the
-// study. pool_forward above stays selectable, and every derivative kernel
-// below keeps one thread per group.
+// study. pool_forward above stays selectable. COMPLETE_CALL.md adds an
+// adaptive backward below beside pool_backward, and the JVP and double
+// backward kernels keep one thread per group.
 constexpr int kAdaptiveThreads = 256;
 constexpr int kAdaptiveWarps = kAdaptiveThreads / 32;
 constexpr int64_t kMaximumItems = 4096;
@@ -382,10 +383,12 @@ __device__ void accumulate_slots(const scalar_t* values, const double* weights,
   }
 }
 
+// The softmax weights of one group on a lone warp, left in shared memory. The
+// adaptive forward and the adaptive backward both call it, so they compute
+// the same bits.
 template <typename scalar_t>
-__device__ void pool_group_warp(const scalar_t* values, const scalar_t* logits,
-                                int64_t start, int64_t length, int64_t width,
-                                double* weights, scalar_t* output_row) {
+__device__ void group_weights_warp(const scalar_t* logits, int64_t start, int64_t length,
+                                   double* weights) {
   const int lane = threadIdx.x & 31;
   double maximum = -CUDART_INF;
   for (int64_t i = lane; i < length; i += 32) {
@@ -403,6 +406,14 @@ __device__ void pool_group_warp(const scalar_t* values, const scalar_t* logits,
   // Each lane rescales only the entries it wrote, then the warp shares them.
   for (int64_t i = lane; i < length; i += 32) weights[i] /= denominator;
   __syncwarp();
+}
+
+template <typename scalar_t>
+__device__ void pool_group_warp(const scalar_t* values, const scalar_t* logits,
+                                int64_t start, int64_t length, int64_t width,
+                                double* weights, scalar_t* output_row) {
+  const int lane = threadIdx.x & 31;
+  group_weights_warp(logits, start, length, weights);
   const int lanes = row_lanes(width);
   double partial[4] = {0.0, 0.0, 0.0, 0.0};
   accumulate_slots(values, weights, start, length, width, lanes, lane / lanes, 32 / lanes, partial);
@@ -415,10 +426,11 @@ __device__ void pool_group_warp(const scalar_t* values, const scalar_t* logits,
   }
 }
 
+// The softmax weights of one group on the whole block, left in shared memory
+// behind a barrier. Shared by the adaptive forward and backward.
 template <typename scalar_t>
-__device__ void pool_group_block(const scalar_t* values, const scalar_t* logits,
-                                 int64_t start, int64_t length, int64_t width,
-                                 double* weights, double* partials, scalar_t* output_row) {
+__device__ void group_weights_block(const scalar_t* logits, int64_t start, int64_t length,
+                                    double* weights) {
   __shared__ double warp_values[kAdaptiveWarps];
   const int thread = threadIdx.x, lane = thread & 31, warp = thread >> 5;
   double maximum = -CUDART_INF;
@@ -447,6 +459,13 @@ __device__ void pool_group_block(const scalar_t* values, const scalar_t* logits,
   for (int w = 1; w < kAdaptiveWarps; ++w) denominator += warp_values[w];
   for (int64_t i = thread; i < length; i += kAdaptiveThreads) weights[i] /= denominator;
   __syncthreads();
+}
+
+// Each warp's column sums over its item slots, in shared memory behind a barrier.
+template <typename scalar_t>
+__device__ void block_partials(const scalar_t* values, const double* weights, int64_t start,
+                               int64_t length, int64_t width, double* partials) {
+  const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
   const int lanes = row_lanes(width);
   const int slots_per_warp = 32 / lanes;
   double partial[4] = {0.0, 0.0, 0.0, 0.0};
@@ -461,10 +480,24 @@ __device__ void pool_group_block(const scalar_t* values, const scalar_t* logits,
     }
   }
   __syncthreads();
-  for (int64_t d = thread; d < width; d += kAdaptiveThreads) {
-    double total = partials[d];
-    for (int w = 1; w < kAdaptiveWarps; ++w) total += partials[w * width + d];
-    output_row[d] = static_cast<scalar_t>(total);
+}
+
+// The column total of the warp partials, always in warp order.
+__device__ __forceinline__ double block_column_total(const double* partials, int64_t width,
+                                                     int64_t d) {
+  double total = partials[d];
+  for (int w = 1; w < kAdaptiveWarps; ++w) total += partials[w * width + d];
+  return total;
+}
+
+template <typename scalar_t>
+__device__ void pool_group_block(const scalar_t* values, const scalar_t* logits,
+                                 int64_t start, int64_t length, int64_t width,
+                                 double* weights, double* partials, scalar_t* output_row) {
+  group_weights_block(logits, start, length, weights);
+  block_partials(values, weights, start, length, width, partials);
+  for (int64_t d = threadIdx.x; d < width; d += kAdaptiveThreads) {
+    output_row[d] = static_cast<scalar_t>(block_column_total(partials, width, d));
   }
 }
 
@@ -525,6 +558,96 @@ __global__ void pool_backward(const scalar_t* grad, const scalar_t* values,
       dot += upstream * (static_cast<double>(values[i * width + d]) - pooled[d]);
     }
     grad_logits[i] = static_cast<scalar_t>(weight * dot);
+  }
+}
+
+// Writes both gradients of one group with the lanes mapped to columns as in
+// accumulate_slots. y and g hold this lane's columns of the output row and of
+// the upstream gradient, in double. The loop runs the same number of times in
+// every lane of the warp, so every lane reaches every shuffle, and the
+// butterfly offsets stay below lanes, so a sum never leaves its row.
+template <typename scalar_t>
+__device__ void write_gradients(const scalar_t* values, const double* weights, int64_t start,
+                                int64_t length, int64_t width, int lanes, int64_t first_slot,
+                                int64_t slot_stride, const double y[4], const double g[4],
+                                scalar_t* grad_values, scalar_t* grad_logits) {
+  const int column = (threadIdx.x & 31) % lanes;
+  for (int64_t base = 0; base < length; base += slot_stride) {
+    const int64_t i = base + first_slot;
+    const bool owned = i < length;
+    double weight = 0.0, dot = 0.0;
+    if (owned) {
+      weight = weights[i];
+      const scalar_t* row = values + (start + i) * width;
+      scalar_t* grad_row = grad_values + (start + i) * width;
+#pragma unroll
+      for (int c = 0; c < 4; ++c) {
+        const int64_t d = column + static_cast<int64_t>(c) * lanes;
+        if (d < width) {
+          grad_row[d] = static_cast<scalar_t>(weight * g[c]);
+          dot += g[c] * (static_cast<double>(row[d]) - y[c]);
+        }
+      }
+    }
+    for (int offset = lanes >> 1; offset > 0; offset >>= 1) {
+      dot += __shfl_xor_sync(kFullWarp, dot, offset);
+    }
+    if (owned && column == 0) grad_logits[start + i] = static_cast<scalar_t>(weight * dot);
+  }
+}
+
+// The adaptive backward from COMPLETE_CALL.md. The grid and the paths of
+// pool_forward_adaptive, the weights and the output row recomputed by the
+// same code, then both gradients. Dynamic shared memory holds `capacity`
+// weights, 8 rows of `width` partial sums and the `width` entries of y.
+template <typename scalar_t>
+__global__ void __launch_bounds__(kAdaptiveThreads) pool_backward_adaptive(
+    const scalar_t* grad, const scalar_t* values, const scalar_t* logits,
+    const int64_t* offsets, int64_t width, int64_t capacity, int64_t switch_length,
+    scalar_t* grad_values, scalar_t* grad_logits) {
+  extern __shared__ double shared[];
+  const int64_t group = blockIdx.x;
+  const int64_t start = offsets[group], length = offsets[group + 1] - start;
+  if (length == 0) return;  // No item belongs to this group.
+  const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  const int lanes = row_lanes(width);
+  const int column = lane % lanes;
+  // The warp path needs only warp 0, which never reaches a block barrier.
+  const bool warp_path = length <= switch_length;
+  if (warp_path && threadIdx.x >= 32) return;
+  double g[4], y[4];
+#pragma unroll
+  for (int c = 0; c < 4; ++c) {
+    const int64_t d = column + static_cast<int64_t>(c) * lanes;
+    g[c] = d < width ? static_cast<double>(grad[group * width + d]) : 0.0;
+  }
+  double* weights = shared;
+  if (warp_path) {
+    group_weights_warp(logits, start, length, weights);
+    // After the butterfly over the slots every lane holds y for its columns.
+    for (int c = 0; c < 4; ++c) y[c] = 0.0;
+    accumulate_slots(values, weights, start, length, width, lanes, lane / lanes, 32 / lanes, y);
+    write_gradients(values, weights, start, length, width, lanes, lane / lanes, 32 / lanes,
+                    y, g, grad_values, grad_logits);
+  } else {
+    double* partials = shared + capacity;
+    double* output_row = partials + kAdaptiveWarps * width;
+    group_weights_block(logits, start, length, weights);
+    block_partials(values, weights, start, length, width, partials);
+    for (int64_t d = threadIdx.x; d < width; d += kAdaptiveThreads) {
+      output_row[d] = block_column_total(partials, width, d);
+    }
+    __syncthreads();  // y is whole before any thread reads it.
+#pragma unroll
+    for (int c = 0; c < 4; ++c) {
+      const int64_t d = column + static_cast<int64_t>(c) * lanes;
+      y[c] = d < width ? output_row[d] : 0.0;
+    }
+    const int slots_per_warp = 32 / lanes;
+    write_gradients(values, weights, start, length, width, lanes,
+                    static_cast<int64_t>(warp) * slots_per_warp + lane / lanes,
+                    static_cast<int64_t>(kAdaptiveWarps) * slots_per_warp,
+                    y, g, grad_values, grad_logits);
   }
 }
 
@@ -772,11 +895,26 @@ std::tuple<at::Tensor, at::Tensor> forward_study_cuda(
   return {output, timing};
 }
 
-// What _backward does, with the admission given. Only the existing backward
-// kernel exists so far.
+constexpr int64_t kExistingBackward = 0;
+constexpr int64_t kAdaptiveBackward = 1;
+
+// RAGGED_POOL_CUDA_BACKWARD is read once, when the library loads.
+const std::string kBackwardChoice = [] {
+  const char* choice = std::getenv("RAGGED_POOL_CUDA_BACKWARD");
+  return std::string(choice == nullptr ? "" : choice);
+}();
+
+int64_t public_backward_kernel() {
+  if (kBackwardChoice.empty() || kBackwardChoice == "existing") return kExistingBackward;
+  TORCH_CHECK(kBackwardChoice == "adaptive",
+              "RAGGED_POOL_CUDA_BACKWARD must be unset, existing or adaptive");
+  return kAdaptiveBackward;
+}
+
+// What _backward does, with both choices given.
 std::tuple<at::Tensor, at::Tensor> routed_backward(
     const at::Tensor& grad_output, const at::Tensor& values,
-    const at::Tensor& logits, const at::Tensor& offsets, int64_t admission) {
+    const at::Tensor& logits, const at::Tensor& offsets, int64_t admission, int64_t kernel) {
   check_metadata(values, logits, offsets);
   check_grad_metadata(grad_output, values, offsets);
   const c10::cuda::CUDAGuard guard(values.device());
@@ -787,12 +925,27 @@ std::tuple<at::Tensor, at::Tensor> routed_backward(
   auto grad_logits = at::zeros_like(logits);
   const int64_t groups = offsets.numel() - 1;
   if (groups > 0) {
+    const int64_t width = values.size(1);
     AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_backward", [&] {
-      pool_backward<scalar_t><<<groups, 1, 0, stream>>>(
-          grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
-          logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(),
-          values.size(1), grad_values.mutable_data_ptr<scalar_t>(),
-          grad_logits.mutable_data_ptr<scalar_t>());
+      if (kernel == kExistingBackward) {
+        pool_backward<scalar_t><<<groups, 1, 0, stream>>>(
+            grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
+            logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(),
+            width, grad_values.mutable_data_ptr<scalar_t>(),
+            grad_logits.mutable_data_ptr<scalar_t>());
+      } else {
+        // As in the forward launch, with one more row for y. At the bounds that
+        // is 41984 bytes, and 64 more are static, under the 48 KiB a launch may
+        // request without opting in.
+        const int64_t capacity = values.size(0);
+        const size_t bytes =
+            static_cast<size_t>(capacity + (kAdaptiveWarps + 1) * width) * sizeof(double);
+        pool_backward_adaptive<scalar_t><<<groups, kAdaptiveThreads, bytes, stream>>>(
+            grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
+            logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(), width,
+            capacity, switch_length_for_width(width), grad_values.mutable_data_ptr<scalar_t>(),
+            grad_logits.mutable_data_ptr<scalar_t>());
+      }
     });
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
@@ -802,15 +955,17 @@ std::tuple<at::Tensor, at::Tensor> routed_backward(
 std::tuple<at::Tensor, at::Tensor> backward_cuda(
     const at::Tensor& grad_output, const at::Tensor& values,
     const at::Tensor& logits, const at::Tensor& offsets) {
-  return routed_backward(grad_output, values, logits, offsets, public_admission());
+  const int64_t kernel = public_backward_kernel();
+  const int64_t admission = public_admission();
+  return routed_backward(grad_output, values, logits, offsets, admission, kernel);
 }
 
 std::tuple<at::Tensor, at::Tensor> route_backward_cuda(
     const at::Tensor& grad_output, const at::Tensor& values, const at::Tensor& logits,
     const at::Tensor& offsets, int64_t admission, int64_t kernel) {
   check_admission_choice(admission);
-  TORCH_CHECK(kernel == kExistingForward, "kernel must be 0 for the existing backward kernel");
-  return routed_backward(grad_output, values, logits, offsets, admission);
+  check_kernel_choice(kernel);
+  return routed_backward(grad_output, values, logits, offsets, admission, kernel);
 }
 
 at::Tensor jvp_cuda(const at::Tensor& values, const at::Tensor& logits,
