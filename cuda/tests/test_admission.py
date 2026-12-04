@@ -327,12 +327,6 @@ def test_route_arguments_are_refused_before_admission(operation, admission, kern
     valid_after_refusal()
 
 
-def test_the_backward_route_offers_only_the_existing_kernel_so_far():
-    values, logits, offsets, upstream = batch([2, 3], 4, torch.float32, seed=72975)
-    with pytest.raises(RuntimeError, match="kernel must be 0"):
-        route_backward(upstream, values, logits, offsets, PARALLEL, 1)
-
-
 @pytest.mark.parametrize("admission", ADMISSIONS)
 def test_the_routes_match_the_public_operations(admission):
     values, logits, offsets, upstream = batch([3, 0, 5, 2], 6, torch.float64, seed=72980)
@@ -343,7 +337,9 @@ def test_the_routes_match_the_public_operations(admission):
     adaptive, _ = torch.ops.ragged_pool_cuda._forward_study.default(values, logits, offsets, 1, 32, 0)
     torch.testing.assert_close(route_forward(values, logits, offsets, admission, 1), adaptive,
                                rtol=2e-10, atol=2e-12)
-    gradients = route_backward(upstream, values, logits, offsets, admission)
+    # The public backward uses the kernel RAGGED_POOL_CUDA_BACKWARD chose for this process.
+    kernel = 1 if os.environ.get("RAGGED_POOL_CUDA_BACKWARD") == "adaptive" else EXISTING
+    gradients = route_backward(upstream, values, logits, offsets, admission, kernel)
     public = torch.ops.ragged_pool_cuda._backward.default(upstream, values, logits, offsets)
     assert all(same_bytes(first, second) for first, second in zip(gradients, public))
 
