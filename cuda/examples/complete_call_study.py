@@ -541,6 +541,24 @@ def default_readings(medians):
             "exactly": p < o, "with_band": not 10 * o < 9 * p}
 
 
+# The two shapes on which both routes make the same enqueues, see The default in COMPLETE_CALL.md.
+EQUAL_WORK_SHAPES = ("empty_batch", "empty_groups")
+
+
+def decided_reading(name, medians):
+    """The reading of no slower that decides finish line 6, chosen before this run.
+
+    On the twelve shapes that do work P passes a row when its median is at or
+    below the median of O. On the two shapes of equal work it passes when its
+    median is at most 10 percent above the median of O. Both compare whole
+    twentieths of a microsecond, as judge in forward_study.py does.
+    """
+    p, o = round(medians["P"] * 20), round(medians["O"] * 20)
+    if name in EQUAL_WORK_SHAPES:
+        return {"decided_by": "P at most 10 percent above O, equal work", "passes": 10 * p <= 11 * o}
+    return {"decided_by": "P at or below O", "passes": p <= o}
+
+
 def numeric_predictions(entries):
     """The four predictions under The numbers themselves in COMPLETE_CALL.md."""
     repeats = all(entry["correctness"]["B1_repeat_identical_bytes"]
@@ -664,8 +682,10 @@ def run(arguments):
                           "chains": "every pair a chain implies is judged, see judge in forward_study.py"},
             "admission_share": "median of the admission scope over the median of the complete call, same route "
                                "and shape, in percent, held when inside the predicted range with its ends",
-            "default": "both readings of no slower for the 28 rows, recorded and not decided: exactly, P below O "
-                       "in twentieths of a microsecond, and with the band, unless O is more than 10 percent below P",
+            "default": "three readings of no slower for the 28 rows, in twentieths of a microsecond: exactly, P "
+                       "below O, with the band, unless O is more than 10 percent below P, and the decided reading "
+                       "T chose before this run, which alone decides: P at or below O on the twelve shapes that "
+                       "do work, and P at most 10 percent above O on empty_batch and empty_groups",
         },
         "cases": [],
     }
@@ -698,8 +718,8 @@ def run(arguments):
                 "backward_kernel": None if backward_chain is None else FS.judge(backward_chain, medians["backward_kernel"]),
             }
             entry["admission_share"] = admission_shares(case["name"], admission, complete)
-            entry["default"] = {"complete_call": default_readings(medians["complete_call"]),
-                                "step": default_readings(medians["step"])}
+            entry["default"] = {scope: {**default_readings(medians[scope]), **decided_reading(case["name"], medians[scope])}
+                                for scope in ("complete_call", "step")}
             entry["device_after"] = FS.nvidia_smi(FS.DEVICE_STATE)
         # The card's copies of the inputs must still be the drawn data.
         entry["inputs_unchanged"] = all(torch.equal(on_card.cpu(), drawn) for on_card, drawn in zip(case["cuda"], case["cpu"]))
@@ -722,7 +742,11 @@ def run(arguments):
             "rows": len(rows),
             "rows_passing_exactly": sum(row["exactly"] for row in rows),
             "rows_passing_with_band": sum(row["with_band"] for row in rows),
-            "note": "Finish line 6 of the extension decides with the reading T chose before this run.",
+            "rows_passing_decided": sum(row["passes"] for row in rows),
+            "every_row_passes_decided": all(row["passes"] for row in rows),
+            "note": "Finish line 6 of the extension decides with the reading T chose before this run: P at or "
+                    "below O on the twelve shapes that do work, and P at most 10 percent above O on "
+                    "empty_batch and empty_groups, where both routes do the same work.",
         }
     record["elapsed_seconds"] = round(time.perf_counter() - started, 3)
     return record

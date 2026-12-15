@@ -211,6 +211,27 @@ def test_both_readings_of_no_slower(study, p, o, exactly, with_band):
     assert (reading["exactly"], reading["with_band"]) == (exactly, with_band)
 
 
+@pytest.mark.parametrize("name, p, o, passes", (
+    ("balanced", 10.0, 10.0, True),          # A tie passes on a shape that does work.
+    ("balanced", 10.05, 10.0, False),        # One twentieth slower fails there.
+    ("balanced", 9.0, 10.0, True),
+    ("empty_groups", 11.0, 10.0, True),      # Exactly 10 percent above O passes on equal work.
+    ("empty_groups", 11.05, 10.0, False),
+    ("empty_batch", 9.0, 10.0, True),
+    ("empty_batch", 33.0, 30.0, True),       # 30 and 33 microseconds are whole twentieths, so no float rounding.
+    ("empty_batch", 33.05, 30.0, False),
+))
+def test_the_decided_reading_of_no_slower(study, name, p, o, passes):
+    assert study.decided_reading(name, {"P": p, "O": o})["passes"] is passes
+
+
+def test_the_decided_reading_names_only_the_two_shapes_of_equal_work(study):
+    names = {entry[0] for entry in study.FS.CPU_CASES + study.FS.BOUND_CASES}
+    assert set(study.EQUAL_WORK_SHAPES) <= names
+    assert set(study.EQUAL_WORK_SHAPES) == {
+        name for name, (chain, *_) in study.FORWARD_PREDICTIONS.items() if chain.startswith("P ~ O")}
+
+
 def test_a_trace_summary_names_each_part_of_a_step(study):
     events = [
         {"ph": "X", "cat": "user_annotation", "name": "study step 0", "ts": 100.0, "dur": 50.0},
