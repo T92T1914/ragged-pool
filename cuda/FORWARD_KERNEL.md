@@ -63,7 +63,7 @@ Larsen and Henriksen's rule with 256 thread blocks would switch at 128, and Cord
 
 ## How it is selected
 
-The public `pool` operation keeps the existing kernel by default. Setting `RAGGED_POOL_CUDA_FORWARD=adaptive` before the library loads switches `pool` to the new kernel for the whole process. Every route that calls `pool`, padded, functional, forward AD, second order, compiled and export included, then goes through the new kernel, so the existing suite runs against it unchanged.
+The public `pool` operation kept the existing kernel by default until the complete call study in [COMPLETE_CALL.md](COMPLETE_CALL.md), and setting `RAGGED_POOL_CUDA_FORWARD=adaptive` before the library loads switched `pool` to the new kernel for the whole process. Since that study the new kernel is the default and `RAGGED_POOL_CUDA_FORWARD=existing` switches back. Every route that calls `pool`, padded, functional, forward AD, second order, compiled and export included, then goes through the new kernel, so the existing suite runs against it unchanged.
 
 The study and the new tests use one private operation:
 
@@ -74,7 +74,7 @@ ragged_pool_cuda::_forward_study(Tensor values, Tensor logits, Tensor offsets,
 
 `kernel` is 0 for the existing kernel and 1 for the new one. Groups with `L <= switch_length` take the warp path. The study's `N` uses 32, and so did the public `pool` until [A switch that follows the width](#a-switch-that-follows-the-width) gave it a switch that depends on `D`. 0 sends every nonempty group down the block path and 4096 sends every nonempty group down the warp path. The operation runs the same admission as `pool`. With `repeats` at 0 it launches the chosen kernel once and returns an empty timing tensor. Otherwise it launches the kernel `repeats` times with a pair of CUDA events around each launch and returns the output with a CPU float64 tensor. That tensor holds the milliseconds of each launch, then one last entry for the span from the first start to the last stop. It has no autograd formula and no fake rule, because it exists for the study and the tests only.
 
-Whether the new kernel becomes the default for `pool` is a decision for after the study and after a Compute Sanitizer run of the new binary, which on this Windows machine needs the elevated helper the [README](README.md) describes. Until then the README's sentence about one thread per group stays true of the default.
+Whether the new kernel becomes the default for `pool` is a decision for after the study and after a Compute Sanitizer run of the new binary, which on this Windows machine needs the elevated helper the [README](README.md) describes. Until then the README's sentence about one thread per group stays true of the default. Both happened, the runs in [Compute Sanitizer](#compute-sanitizer) below, and the complete call study then made the new kernel the default.
 
 ## Study protocol
 
@@ -425,7 +425,7 @@ The decision about the default waited on a Compute Sanitizer run of the new bina
 
 The test that failed under `racecheck` both times is `test_environment_switch_selects_the_public_kernel_for_the_whole_process`, which starts child Pythons with a 300 second limit each. A child ran past that limit, the third one in the first run and the first one in the second, so the stall is not tied to `adaptive`. After the second run a probe started the same children in two rounds under `racecheck`, with a mark after every step. Six of them exited. The seventh printed the right answer and reached its last mark at 54.3 seconds, then did not exit within 1800 seconds. Racecheck reported 0 hazards in the probe too. So in the one stalled child the probe could see inside, every launch had finished before the stall, and I count the stall as a limit of the harness and not a finding about the kernels. Its cause is not known. The same test passed under `memcheck` and `synccheck` in both runs.
 
-The records of both runs are local and not part of this repository: `run-sanitizer-20261122-192537.log` and `run-sanitizer-20261124-105947.log`, each with its `summary.json`, and the probe's `probe.json` beside the second. [Pull request 62](https://github.com/T92T1914/ragged-pool/pull/62) gives their numbers in full. The existing kernel is still the default for `pool`, and whether the new kernel replaces it is a later decision that nothing here makes.
+The records of both runs are local and not part of this repository: `run-sanitizer-20261122-192537.log` and `run-sanitizer-20261124-105947.log`, each with its `summary.json`, and the probe's `probe.json` beside the second. [Pull request 62](https://github.com/T92T1914/ragged-pool/pull/62) gives their numbers in full. The existing kernel stayed the default for `pool` after these runs, and whether the new kernel replaces it was a later decision that nothing here makes. The complete call study in [COMPLETE_CALL.md](COMPLETE_CALL.md) made it on December 15, 2026.
 
 ## A switch for narrow rows
 

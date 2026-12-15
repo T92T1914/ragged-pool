@@ -231,8 +231,8 @@ def test_a_fault_read_by_the_last_block_of_the_grid_is_refused_the_same_way(back
 
 @pytest.mark.parametrize("position", ("last block", "last entry"))
 def test_a_bad_tangent_in_a_grid_of_many_blocks_is_refused(position):
-    # JVP checks its tangents with the admission this process chose, so the
-    # suite run with RAGGED_POOL_CUDA_ADMISSION=parallel covers the tangent
+    # JVP checks its tangents with the admission this process chose, so a
+    # suite run on the parallel check, the default, covers the tangent
     # check's grid of 34 blocks here.
     lengths, width, dtype = LARGE
     values, logits, offsets, _ = batch(lengths, width, dtype, seed=72947)
@@ -339,7 +339,7 @@ def test_the_routes_match_the_public_operations(admission):
     torch.testing.assert_close(route_forward(values, logits, offsets, admission, 1), adaptive,
                                rtol=2e-10, atol=2e-12)
     # The public backward uses the kernel RAGGED_POOL_CUDA_BACKWARD chose for this process.
-    kernel = 1 if os.environ.get("RAGGED_POOL_CUDA_BACKWARD") == "adaptive" else EXISTING
+    kernel = EXISTING if os.environ.get("RAGGED_POOL_CUDA_BACKWARD") == "existing" else 1
     gradients = route_backward(upstream, values, logits, offsets, admission, kernel)
     public = torch.ops.ragged_pool_cuda._backward.default(upstream, values, logits, offsets)
     assert all(same_bytes(first, second) for first, second in zip(gradients, public))
@@ -379,7 +379,8 @@ def child_admission(setting):
 
 def test_environment_switch_selects_the_public_admission_for_the_whole_process():
     # The profiler names the kernels each call launched: parallel, then serial.
-    assert child_admission(None) == "0 2"
+    # Unset selects the parallel check, the default since the complete call study.
+    assert child_admission(None) == "2 0"
     assert child_admission("serial") == "0 2"
     assert child_admission("parallel") == "2 0"
     assert child_admission("fastest") == "refused True"

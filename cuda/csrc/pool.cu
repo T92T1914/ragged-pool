@@ -148,17 +148,18 @@ __global__ void __launch_bounds__(kAdmissionThreads) validate_contents_parallel(
 constexpr int64_t kSerialAdmission = 0;
 constexpr int64_t kParallelAdmission = 1;
 
-// RAGGED_POOL_CUDA_ADMISSION is read once, when the library loads.
+// RAGGED_POOL_CUDA_ADMISSION is read once, when the library loads. Unset selects the
+// parallel check, the default since the complete call study in COMPLETE_CALL.md.
 const std::string kAdmissionChoice = [] {
   const char* choice = std::getenv("RAGGED_POOL_CUDA_ADMISSION");
   return std::string(choice == nullptr ? "" : choice);
 }();
 
 int64_t public_admission() {
-  if (kAdmissionChoice.empty() || kAdmissionChoice == "serial") return kSerialAdmission;
-  TORCH_CHECK(kAdmissionChoice == "parallel",
+  if (kAdmissionChoice.empty() || kAdmissionChoice == "parallel") return kParallelAdmission;
+  TORCH_CHECK(kAdmissionChoice == "serial",
               "RAGGED_POOL_CUDA_ADMISSION must be unset, serial or parallel");
-  return kParallelAdmission;
+  return kSerialAdmission;
 }
 
 void check_admission_choice(int64_t admission) {
@@ -769,17 +770,18 @@ void launch_forward(const at::Tensor& values, const at::Tensor& logits,
   C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
-// RAGGED_POOL_CUDA_FORWARD is read once, when the library loads.
+// RAGGED_POOL_CUDA_FORWARD is read once, when the library loads. Unset selects the
+// adaptive kernel, the default since the complete call study in COMPLETE_CALL.md.
 const std::string kForwardChoice = [] {
   const char* choice = std::getenv("RAGGED_POOL_CUDA_FORWARD");
   return std::string(choice == nullptr ? "" : choice);
 }();
 
 int64_t public_forward_kernel() {
-  if (kForwardChoice.empty() || kForwardChoice == "existing") return kExistingForward;
-  TORCH_CHECK(kForwardChoice == "adaptive",
+  if (kForwardChoice.empty() || kForwardChoice == "adaptive") return kAdaptiveForward;
+  TORCH_CHECK(kForwardChoice == "existing",
               "RAGGED_POOL_CUDA_FORWARD must be unset, existing or adaptive");
-  return kAdaptiveForward;
+  return kExistingForward;
 }
 
 void check_kernel_choice(int64_t kernel) {
@@ -900,17 +902,18 @@ std::tuple<at::Tensor, at::Tensor> forward_study_cuda(
 constexpr int64_t kExistingBackward = 0;
 constexpr int64_t kAdaptiveBackward = 1;
 
-// RAGGED_POOL_CUDA_BACKWARD is read once, when the library loads.
+// RAGGED_POOL_CUDA_BACKWARD is read once, when the library loads. Unset selects the
+// adaptive backward, the default since the complete call study in COMPLETE_CALL.md.
 const std::string kBackwardChoice = [] {
   const char* choice = std::getenv("RAGGED_POOL_CUDA_BACKWARD");
   return std::string(choice == nullptr ? "" : choice);
 }();
 
 int64_t public_backward_kernel() {
-  if (kBackwardChoice.empty() || kBackwardChoice == "existing") return kExistingBackward;
-  TORCH_CHECK(kBackwardChoice == "adaptive",
+  if (kBackwardChoice.empty() || kBackwardChoice == "adaptive") return kAdaptiveBackward;
+  TORCH_CHECK(kBackwardChoice == "existing",
               "RAGGED_POOL_CUDA_BACKWARD must be unset, existing or adaptive");
-  return kAdaptiveBackward;
+  return kExistingBackward;
 }
 
 // Launch one backward kernel on admitted inputs. Every entry of both

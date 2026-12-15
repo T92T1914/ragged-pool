@@ -87,7 +87,7 @@ Two variables join `RAGGED_POOL_CUDA_FORWARD`. Each is read once when the librar
 1. `RAGGED_POOL_CUDA_ADMISSION`, unset or `serial` for the single thread check and `parallel` for the new one. It applies to every operation that admits contents, `_forward_study` included, and to the tangent check.
 2. `RAGGED_POOL_CUDA_BACKWARD`, unset or `existing` for `pool_backward` and `adaptive` for the new kernel. It applies to `_backward`, so to every route that differentiates `pool`.
 
-The defaults stay as they are until the study below has run. Finish line 6 of the charter's extension decides whether they change.
+The defaults stay as they are until the study below has run. Finish line 6 of the charter's extension decides whether they change. It decided that they change, as the Results below say, so an unset variable now selects `parallel` for admission and `adaptive` for both kernels, and `serial` and `existing` select the old paths.
 
 The study and the new tests need both paths in one process, so four private operations take the choice as an argument:
 
@@ -242,5 +242,152 @@ My Decided 52 of December 4, given before any timing, chose a third reading that
 ## Limits
 
 The study will measure one card in one machine with one driver, one toolkit, the bounded sizes of the companion and the timing method above, beside the ordinary load of a working desktop. It says nothing about other GPUs, other sizes or a general speed advantage, and the companion still claims none. The contract's bounds and errors stay as they are. JVP and double backward keep one thread per group. No existing results file changes and no example route is added. The CPU wheel, the pin and `NOTICE` stay as they are. A Compute Sanitizer run of the new kernels needs the elevated helper and my hands, and it is listed for me with its command once the kernels exist.
+
+## Results
+
+The study ran once, on December 15, 2026 from 09:18 UTC, from `examples/complete_call_study.py` at revision f008078. Its record is [evidence/complete-call-study-windows-sm89-20261215.json](evidence/complete-call-study-windows-sm89-20261215.json), with one Chrome trace per route beside it under the names the record gives. The predictions above were committed in 74e58f0 and the reading of no slower in 11ea9f6 and f008078, all before the run. The record names the RTX 4090 with driver 621.47 and 128 SMs, whose clocks read 2865 MHz for the SMs and 10701 MHz for memory, in P0, before and after every case. The build log of the same run shows the whole CUDA suite passing five times before the study started, 1319 passed and 4 skipped each time: with no `RAGGED_POOL_CUDA_` variable, with each of the three variables of this note alone, and with all three together. The script found no setting that opens the card's performance counters to every user, and `ncu` was not on PATH, so no Nsight Compute profile ran.
+
+The record counts 66 of the 73 predictions as held: the forward call chain on 13 of 14 shapes, the step chain on 13 of 14, the backward kernel chain on 12 of 13, the admission share on 24 of 28, and all four predictions about the numbers. Each miss is named below.
+
+### What the measurement stood on
+
+The run timed beside the ordinary load of a working desktop under my Decided 43, with no game on the card. The five utilization readings before the start were 33, 12, 18, 28 and 13 percent. The readings taken with the samples ran from 22 to 100 percent, with a median of 90 and 5603 to 5624 MiB in use, but NVML counts the study's own kernels in that share, so these readings cannot separate the desktop's work from the study's.
+
+The single thread check read items more slowly on long scans than the forward runs did. On every shape whose serial check took under about 1.5 milliseconds, it spent 38 to 42 nanoseconds per item, near assumption 1. On every shape whose check took 2 milliseconds or more, Skewed, One long, Wide, both Full batches, One full group and Skewed full batch, it spent 61 to 87, and the old route's complete call took 1.3 to 2.0 times what the existing kernel's complete call took on the same shape in the third forward run. The SM clock read 2865 MHz at every reading, so the clock did not fall. The record does not show the cause. A kernel that runs for milliseconds while the desktop's own GPU work shares the card would give this pattern, but nothing here tests that. It changes the old route's times and not the new route's, whose parallel check had a median between 12.7 and 29.8 microseconds on every shape.
+
+Backward kernel times fall on steps of about 1.02 microseconds, as kernel times did in the forward study, so below about 10 microseconds two medians one step apart already differ by more than 10 percent.
+
+### Complete forward call
+
+Microseconds, the median with the 5th and 95th percentiles in brackets.
+
+| Case | O | P | C | Predicted | Result |
+| --- | --- | --- | --- | --- | --- |
+| Empty batch | 31.4 (30.0 to 52.2) | 30.9 (29.7 to 41.7) | 363.9 (334.8 to 739.4) | `P ≈ O < C` | held |
+| Empty groups | 44.0 (39.8 to 335.6) | 44.0 (40.1 to 125.1) | 377.1 (350.1 to 1056.6) | `P ≈ O < C` | held |
+| Singletons | 88.8 (86.8 to 377.0) | 44.2 (40.1 to 120.5) | 625.5 (585.4 to 1253.8) | `P < O < C` | held |
+| Many short | 414.4 (395.3 to 1187.1) | 51.1 (45.0 to 189.1) | 681.3 (604.0 to 1822.0) | `P < O < C` | held |
+| Balanced | 1772.0 (1463.8 to 3076.6) | 69.2 (47.0 to 119.5) | 658.9 (593.6 to 1788.1) | `P < C < O` | held |
+| Skewed | 4950.4 (3725.2 to 6986.3) | 131.2 (126.7 to 275.8) | 687.5 (620.9 to 1781.6) | `P < C < O` | held |
+| One long | 14459.8 (11583.1 to 18541.8) | 175.5 (168.3 to 487.5) | 812.8 (755.2 to 1995.4) | `P < C < O` | held |
+| Wide | 4868.9 (3265.4 to 7729.1) | 50.8 (46.2 to 80.5) | 617.5 (571.2 to 1042.4) | `P < C < O` | held |
+| Full batch float32 | 34203.2 (29668.4 to 40871.6) | 49.3 (46.0 to 96.9) | 645.9 (598.8 to 1680.7) | `P < C < O` | held |
+| Full batch float64 | 44508.4 (36757.6 to 53101.4) | 48.5 (44.9 to 72.1) | 635.3 (597.9 to 1612.5) | `P < C < O` | held |
+| One full group | 97899.8 (94116.2 to 113438.0) | 329.3 (323.6 to 798.4) | 846.0 (789.5 to 2109.1) | `P < C < O` | held |
+| Narrowest full batch | 402.3 (385.9 to 1049.9) | 47.0 (44.0 to 211.8) | 707.8 (591.6 to 1947.9) | `P < O < C` | held |
+| Skewed full batch | 78038.6 (74530.4 to 90394.4) | 395.0 (378.3 to 901.3) | 754.2 (700.0 to 2009.0) | `P < C < O` | held |
+| Widest singletons | 717.0 (707.3 to 1731.2) | 47.4 (43.9 to 75.6) | 629.2 (587.4 to 1215.4) | `P < O ≈ C` | missed `O ≈ C` |
+
+The new route's median is below the old route's on all twelve shapes that do work, from 2.0 times on Singletons to 918 times on Full batch float64, and below the composition's on all fourteen, from 1.9 times on Skewed full batch to 15 times on Narrowest full batch. Its complete call stays between 30.9 and 395.0 microseconds on every shape, where the old route's runs from 31.4 microseconds to 97.9 milliseconds.
+
+The admission share is the median of the admission scope over the median of the complete call, for the same route and shape, in percent.
+
+| Case | Serial check | Parallel check | Share `O` | Predicted | Share `P` | Predicted |
+| --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 12.9 (12.4 to 27.8) | 12.9 (12.4 to 27.9) | 41.0 | 34 to 65 | 41.6 | 34 to 65 |
+| Empty groups | 12.7 (12.3 to 27.4) | 12.7 (12.3 to 27.3) | 28.9 | 23 to 54 | 28.9 | 23 to 54 |
+| Singletons | 62.1 (61.7 to 300.6) | 13.2 (12.6 to 174.9) | 70.0 | 54 to 85 | 29.8 | 21 to 52 |
+| Many short | 382.5 (363.8 to 982.6) | 29.8 (15.9 to 212.1) | 92.3 | 77 to 100 | 58.2, missed | 24 to 55 |
+| Balanced | 1438.8 (1359.6 to 3359.8) | 25.2 (15.4 to 52.6) | 81.2 | 78 to 100 | 36.4 | 21 to 52 |
+| Skewed | 2065.4 (1350.7 to 3636.0) | 21.9 (15.2 to 74.2) | 41.7 | 17 to 48 | 16.7 | 7 to 29 |
+| One long | 5496.1 (2951.1 to 7848.0) | 18.2 (15.1 to 37.1) | 38.0 | 15 to 46 | 10.4 | 5 to 22 |
+| Wide | 5536.8 (2803.6 to 7527.6) | 17.1 (15.0 to 42.6) | 113.7, missed | 66 to 97 | 33.6 | 21 to 52 |
+| Full batch float32 | 34304.3 (33366.7 to 40355.5) | 19.1 (16.1 to 45.4) | 100.3, missed | 82 to 100 | 38.8 | 25 to 56 |
+| Full batch float64 | 45582.6 (43222.6 to 53284.9) | 20.1 (15.3 to 317.1) | 102.4, missed | 82 to 100 | 41.4 | 28 to 59 |
+| One full group | 45917.3 (43450.3 to 53214.9) | 19.3 (15.2 to 39.8) | 46.9 | 28 to 59 | 5.9 | 3 to 16 |
+| Narrowest full batch | 340.8 (340.5 to 736.1) | 16.6 (15.0 to 41.3) | 84.7 | 75 to 100 | 35.3 | 24 to 55 |
+| Skewed full batch | 34600.3 (33479.6 to 41041.9) | 21.1 (16.1 to 49.3) | 44.3 | 25 to 56 | 5.3 | 2 to 12 |
+| Widest singletons | 686.2 (675.8 to 1876.6) | 22.6 (15.4 to 45.7) | 95.7 | 80 to 100 | 47.6 | 25 to 56 |
+
+The fixed part of an admission, the median on Empty batch and Empty groups where both checks read almost nothing, was 12.9 and 12.7 microseconds, below the 16 of assumption 2. The ranges for `P` still held on 13 of 14 shapes, since they were wide enough to absorb a fixed part about 3 microseconds lower.
+
+### Forward plus backward step
+
+| Case | O | P | C | Predicted | Result |
+| --- | --- | --- | --- | --- | --- |
+| Empty batch | 184.9 (169.2 to 299.4) | 187.8 (170.6 to 384.8) | 587.2 (540.0 to 994.7) | `P ≈ O < C` | held |
+| Empty groups | 234.8 (200.6 to 839.5) | 234.3 (199.8 to 740.5) | 636.2 (557.4 to 1240.3) | `P ≈ O < C` | held |
+| Singletons | 390.4 (339.6 to 935.3) | 268.1 (214.9 to 584.9) | 1148.3 (1012.1 to 2359.4) | `P < O < C` | held |
+| Many short | 1084.4 (1010.7 to 2525.0) | 298.6 (225.7 to 811.8) | 1264.5 (1055.5 to 2774.4) | `P < O ≈ C` | missed `O ≈ C` |
+| Balanced | 3775.1 (3131.5 to 5676.0) | 250.4 (218.5 to 626.7) | 1228.4 (1043.1 to 2816.4) | `P < C < O` | held |
+| Skewed | 14321.0 (11760.8 to 18408.0) | 406.0 (369.6 to 850.2) | 1186.0 (1045.7 to 2486.3) | `P < C < O` | held |
+| One long | 38427.1 (34988.2 to 48415.2) | 673.4 (655.2 to 1336.9) | 1477.6 (1343.5 to 2867.7) | `P < C < O` | held |
+| Wide | 11251.0 (7381.1 to 15805.6) | 259.2 (229.6 to 683.7) | 1198.4 (1036.6 to 2356.6) | `P < C < O` | held |
+| Full batch float32 | 69235.3 (64106.8 to 82337.6) | 258.9 (226.6 to 897.0) | 1266.8 (1071.1 to 2634.0) | `P < C < O` | held |
+| Full batch float64 | 88995.9 (79686.3 to 105764.7) | 248.9 (215.2 to 672.9) | 1251.0 (1060.3 to 2740.4) | `P < C < O` | held |
+| One full group | 269738.3 (255707.2 to 300438.2) | 1402.9 (1253.5 to 3362.9) | 1647.2 (1395.0 to 3151.7) | `P < C < O` | held |
+| Narrowest full batch | 960.7 (899.7 to 2163.3) | 266.8 (228.6 to 860.8) | 1187.2 (1062.5 to 2495.1) | `P < O < C` | held |
+| Skewed full batch | 228463.2 (217385.2 to 256979.8) | 1989.3 (1615.0 to 3549.3) | 1642.7 (1295.9 to 2944.6) | `C < P < O` | held |
+| Widest singletons | 2614.6 (2234.5 to 4118.1) | 268.0 (225.5 to 875.7) | 1324.7 (1050.8 to 2456.3) | `P < C < O` | held |
+
+The new route's step is below the old route's on all twelve shapes that do work, from 1.5 times on Singletons to 358 times on Full batch float64. The composition finished first on one shape, Skewed full batch, at 1642.7 against 1989.3 microseconds, which `C < P < O` predicted. There one block computes the backward of a group of 3969 rows of 128 columns on one SM, the cost the forward note named for not splitting a group across blocks. On One full group the composition took 17 percent longer than the new route, as `P < C` predicted.
+
+### Admission and the backward kernel alone
+
+The serial and parallel check of the forward inputs are in the share table above. The two backward kernels, timed with event pairs:
+
+| Case | B0 | B1 | Predicted | Result |
+| --- | --- | --- | --- | --- |
+| Empty batch | 2.0 (1.0 to 14.3) | 2.0 (1.0 to 12.4) | no kernel runs |  |
+| Empty groups | 4.1 (3.1 to 36.0) | 4.1 (3.1 to 35.3) | `B1 ≈ B0` | held |
+| Singletons | 7.2 (6.1 to 45.8) | 6.1 (5.1 to 36.9) | `B1 ≈ B0` | missed `B1 ≈ B0` |
+| Many short | 18.4 (17.4 to 35.3) | 14.8 (6.1 to 80.4) | `B1 < B0` | held |
+| Balanced | 187.4 (186.4 to 532.8) | 12.3 (11.3 to 52.5) | `B1 < B0` | held |
+| Skewed | 8018.4 (6052.3 to 9951.6) | 175.1 (175.1 to 638.2) | `B1 < B0` | held |
+| One long | 19495.4 (17540.7 to 24592.8) | 411.6 (410.6 to 880.3) | `B1 < B0` | held |
+| Wide | 1159.7 (1053.2 to 2500.4) | 19.5 (18.4 to 22.7) | `B1 < B0` | held |
+| Full batch float32 | 631.8 (629.8 to 1366.3) | 16.4 (15.4 to 40.1) | `B1 < B0` | held |
+| Full batch float64 | 483.9 (472.1 to 1353.0) | 13.3 (12.3 to 153.9) | `B1 < B0` | held |
+| One full group | 119596.5 (115998.3 to 139230.4) | 908.8 (849.9 to 2064.1) | `B1 < B0` | held |
+| Narrowest full batch | 46.1 (45.1 to 47.1) | 6.1 (5.1 to 39.0) | `B1 < B0` | held |
+| Skewed full batch | 110496.2 (106213.1 to 127674.9) | 1406.5 (1151.0 to 2532.6) | `B1 < B0` | held |
+| Widest singletons | 25.6 (25.6 to 27.6) | 6.1 (5.1 to 44.0) | `B1 < B0` | held |
+
+`B1` is faster on all eleven shapes where `B1 < B0` was predicted, from 1.2 times on Many short to 132 times on One full group, where one thread walked 4096 rows of 128 columns alone and 256 threads now share them.
+
+### Timelines
+
+The profiler recorded three steps of each route on Full batch float32. It adds its own cost to every launch, so its spans run longer than the timed medians, and its parts say more than its spans.
+
+1. `O`. The two serial checks of each step, one in the forward call and one in the backward call, took 64.6 to 79.9 milliseconds of device time together, 86 to 96 percent of each span. The existing forward kernel took about 0.31 milliseconds and the existing backward about 0.68.
+2. `P`. Device work took 32.9 to 39.6 microseconds of spans of 355 to 2087: the two parallel checks 7.8 to 9.5 together, two memsets under 1.1, two copies of the four byte status 1.7 to 3.3, the adaptive forward 6.3 to 8.7 and the adaptive backward 13.2 to 13.6. For the rest of each span the device sat idle while the host launched work, waited on the copies and ran the autograd machinery. One parallel check is therefore about 4 to 5 microseconds of the 19.1 microsecond admission measured on this shape, and the launch, the copy and the wait make up the rest.
+3. `C`. Each step launched 77 kernels and 5 memsets, with 124 to 132 microseconds of device time in spans of 1.8 to 2.7 milliseconds, so the device sat idle for most of the composition's step as well.
+
+### The misses and their reasons
+
+1. The admission share of `P` on Many short, 58 percent against 24 to 55. The parallel check's median there was 29.8 microseconds, with round medians of 33.4, 31.0, 24.4, 42.1 and 22.9, while on Narrowest full batch, with 8321 items against 8833 and the same grid of five blocks, the same check held round medians of 15.7 to 20.2. Not explained.
+2. The admission share of `O` on Wide, Full batch float32 and Full batch float64, 113.7, 100.3 and 102.4 percent against 66 to 97, 82 to 100 and 82 to 100. In all three the median of the admission scope came out above the median of the complete call that contains it. The two medians come from separate scopes timed minutes apart, and the serial check did not run at the same speed in both. On Wide its 5th and 95th percentiles were 2.8 and 7.5 milliseconds. On Full batch float64 all five rounds of the admission scope had medians of 45.3 to 46.2 milliseconds, above the complete call's median of 44.5, whose rounds ran from 43.4 to 45.5. Why the serial check ran slower in its own scope is not explained. A range that ends at 100 for a ratio of two medians measured apart was a mistake in the model, because scatter alone can cross it.
+3. `O ≈ C` on the forward call of Widest singletons, 717.0 against 629.2 microseconds, 14 percent apart. The serial check spent 40.5 nanoseconds per item there, about 9 percent above the 37 of assumption 1, which by itself moves the old call from the model's 646 microseconds to about 704. The three forward runs had put the two routes within the band twice and about 15 percent apart once, and this run, 14 percent apart, resembles the one that missed.
+4. `O ≈ C` on the step of Many short, 1084.4 against 1264.5 microseconds, where the composition was 17 percent slower. Assumption 6 put autograd through the composition at 250 to 350 microseconds. The step minus the complete call of `C` came to 583 microseconds on Many short and 479 to 889 on the twelve shapes that do work, against 223 and 259 on the two empty shapes. The assumption I trusted least was low by about half, which reason 3 under Where I expect a miss to come from named for this row.
+5. `B1 ≈ B0` on Singletons, 6.1 against 7.2 microseconds, one step of the event timer apart, which is 17 percent at this size. 93 of the 250 samples of `B0` read 7.2 and 131 of `B1` read 5.1 or 6.1. The prediction took the launch to decide a kernel with almost nothing to do. A group of one row still makes the existing kernel's single thread read its logit and its 8 values in several dependent passes, while the adaptive kernel spreads the 8 columns over lanes, which would account for one step, but no profile measured it. On Empty groups, with no rows at all, the two tied at 4.1.
+
+### The numbers themselves
+
+All four held. Two launches of `B1` on the same inputs gave identical bytes on every shape. On every float32 shape `B0` and `B1` gave identical bytes for both gradients. On the float64 shapes their largest difference in either gradient was 5.8e-15, below `1e-12`. Every check before timing and every timed block stayed inside the documented tolerance of float64 math on the CPU.
+
+### The default decided
+
+| Case | Forward call, `O` | Forward call, `P` | Passes | Step, `O` | Step, `P` | Passes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 31.45 | 30.90 | yes | 184.85 | 187.80 | yes |
+| Empty groups | 43.95 | 43.95 | yes | 234.85 | 234.35 | yes |
+| Singletons | 88.75 | 44.25 | yes | 390.35 | 268.15 | yes |
+| Many short | 414.40 | 51.10 | yes | 1084.40 | 298.65 | yes |
+| Balanced | 1772.00 | 69.20 | yes | 3775.05 | 250.45 | yes |
+| Skewed | 4950.35 | 131.20 | yes | 14320.95 | 406.05 | yes |
+| One long | 14459.80 | 175.50 | yes | 38427.05 | 673.35 | yes |
+| Wide | 4868.85 | 50.75 | yes | 11251.00 | 259.25 | yes |
+| Full batch float32 | 34203.25 | 49.30 | yes | 69235.30 | 258.85 | yes |
+| Full batch float64 | 44508.40 | 48.50 | yes | 88995.85 | 248.90 | yes |
+| One full group | 97899.75 | 329.30 | yes | 269738.35 | 1402.90 | yes |
+| Narrowest full batch | 402.30 | 47.00 | yes | 960.70 | 266.80 | yes |
+| Skewed full batch | 78038.55 | 395.05 | yes | 228463.25 | 1989.30 | yes |
+| Widest singletons | 717.00 | 47.40 | yes | 2614.55 | 268.00 | yes |
+
+Medians in microseconds, judged in twentieths. By the reading of my Decided 52 the new route passes all 28 rows. It passes 26 of them by the exact reading as well. The two it does not pass exactly are the step on Empty batch, 187.80 against 184.85 microseconds, and the forward call on Empty groups, a tie at 43.95, both on shapes of equal work, where the decided reading allows 10 percent. The suite passed with no variable and with all three variables together at the same revision. Finish line 6 therefore holds, and from the commit after this record an unset `RAGGED_POOL_CUDA_ADMISSION` selects `parallel` and an unset `RAGGED_POOL_CUDA_FORWARD` or `RAGGED_POOL_CUDA_BACKWARD` selects `adaptive`. `serial` and `existing` still select the old paths, which stay in the code and in the suite. JVP and double backward keep one thread per group, and their tangent check follows `RAGGED_POOL_CUDA_ADMISSION`. No Compute Sanitizer run covers the parallel check or the adaptive backward yet. The adaptive forward kernel had its runs in November, which [FORWARD_KERNEL.md](FORWARD_KERNEL.md#compute-sanitizer) records.
+
+### What this shows
+
+On this card the single thread check was most of the old route's complete call, and a check spread over the grid removes nearly all of that cost: the new route's forward call stayed under 400 microseconds on every shape, against up to 97.9 milliseconds for the old route. The remaining time of a short call is the host's launches, the four byte copy and its wait. The composition still finishes a step first on Skewed full batch, where one long group's backward runs on one SM. All of it is one card in one machine with one driver, one toolkit and the bounded sizes of the companion, measured beside a working desktop, and it is no general speed claim.
 
 Implementation and verification use AI coding assistance, consistent with [NOTICE](NOTICE).
