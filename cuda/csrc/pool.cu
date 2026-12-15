@@ -57,6 +57,21 @@ void check_tangent_metadata(const at::Tensor& tangent, const at::Tensor& primal)
   TORCH_CHECK(!tangent.is_conj(), "conjugate tangent views are not supported");
 }
 
+// The tests both admission paths apply to one entry. COMPLETE_CALL.md explains
+// why sharing them keeps the two paths' codes equal for every input.
+__device__ __forceinline__ int offset_fault(const int64_t* offsets, int64_t b, int64_t n,
+                                            int64_t groups) {
+  const int64_t current = offsets[b];
+  return (current < 0 || current > n || (b == 0 && current != 0) ||
+          (b == groups && current != n) || (b > 0 && offsets[b - 1] > current)) ? 1 : 0;
+}
+
+template <typename scalar_t>
+__device__ __forceinline__ bool outside_contract(scalar_t entry) {
+  const double value = static_cast<double>(entry);
+  return !isfinite(value) || fabs(value) > 1000.0;
+}
+
 template <typename scalar_t>
 __global__ void validate_contents(const scalar_t* values, const scalar_t* logits,
                                   const int64_t* offsets, const scalar_t* grad,
@@ -64,39 +79,124 @@ __global__ void validate_contents(const scalar_t* values, const scalar_t* logits
                                   int* status) {
   // One writer, linear bounded reads only. No untrusted offset is an address.
   int invalid = 0;
-  for (int64_t b = 0; b <= groups; ++b) {
-    const int64_t current = offsets[b];
-    if (current < 0 || current > n || (b == 0 && current != 0) ||
-        (b == groups && current != n) || (b > 0 && offsets[b - 1] > current)) {
-      invalid |= 1;
-    }
-  }
+  for (int64_t b = 0; b <= groups; ++b) invalid |= offset_fault(offsets, b, n, groups);
   for (int64_t i = 0; i < n * width; ++i) {
-    const double value = static_cast<double>(values[i]);
-    if (!isfinite(value) || fabs(value) > 1000.0) invalid |= 2;
+    if (outside_contract(values[i])) invalid |= 2;
   }
   for (int64_t i = 0; i < n; ++i) {
-    const double value = static_cast<double>(logits[i]);
-    if (!isfinite(value) || fabs(value) > 1000.0) invalid |= 4;
+    if (outside_contract(logits[i])) invalid |= 4;
   }
   if (grad != nullptr) {
     for (int64_t i = 0; i < groups * width; ++i) {
-      const double value = static_cast<double>(grad[i]);
-      if (!isfinite(value) || fabs(value) > 1000.0) invalid |= 8;
+      if (outside_contract(grad[i])) invalid |= 8;
     }
   }
   *status = invalid;
 }
 
+constexpr unsigned kFullWarp = 0xffffffffu;
+constexpr int kAdmissionThreads = 256;
+constexpr int64_t kAdmissionItemsPerBlock = 2048;
+constexpr int64_t kAdmissionMaximumBlocks = 512;
+
+// Combines every thread's bits into one code. A grid of one block stores its
+// code, so its status needs no zeroing. A larger grid ORs into a status the
+// host zeroed on the same stream, and only warps that found a fault write.
+__device__ void combine_status(int invalid, int* status) {
+  __shared__ int warp_codes[kAdmissionThreads / 32];
+  const int lane = threadIdx.x & 31, warp = threadIdx.x >> 5;
+  const int code = static_cast<int>(__reduce_or_sync(kFullWarp, static_cast<unsigned>(invalid)));
+  if (gridDim.x == 1) {
+    if (lane == 0) warp_codes[warp] = code;
+    __syncthreads();
+    if (threadIdx.x == 0) {
+      int block_code = 0;
+      for (int w = 0; w < kAdmissionThreads / 32; ++w) block_code |= warp_codes[w];
+      *status = block_code;
+    }
+  } else if (lane == 0 && code != 0) {
+    atomicOr(status, code);
+  }
+}
+
+// The same tests as validate_contents over the same entries, spread over the
+// grid. Every loop bound comes from admitted metadata, never from an offset.
+template <typename scalar_t>
+__global__ void __launch_bounds__(kAdmissionThreads) validate_contents_parallel(
+    const scalar_t* values, const scalar_t* logits, const int64_t* offsets,
+    const scalar_t* grad, int64_t n, int64_t width, int64_t groups, int* status) {
+  const int64_t first = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  int invalid = 0;
+  for (int64_t b = first; b <= groups; b += stride) invalid |= offset_fault(offsets, b, n, groups);
+  for (int64_t i = first; i < n * width; i += stride) {
+    if (outside_contract(values[i])) invalid |= 2;
+  }
+  for (int64_t i = first; i < n; i += stride) {
+    if (outside_contract(logits[i])) invalid |= 4;
+  }
+  if (grad != nullptr) {
+    for (int64_t i = first; i < groups * width; i += stride) {
+      if (outside_contract(grad[i])) invalid |= 8;
+    }
+  }
+  combine_status(invalid, status);
+}
+
+constexpr int64_t kSerialAdmission = 0;
+constexpr int64_t kParallelAdmission = 1;
+
+// RAGGED_POOL_CUDA_ADMISSION is read once, when the library loads.
+const std::string kAdmissionChoice = [] {
+  const char* choice = std::getenv("RAGGED_POOL_CUDA_ADMISSION");
+  return std::string(choice == nullptr ? "" : choice);
+}();
+
+int64_t public_admission() {
+  if (kAdmissionChoice.empty() || kAdmissionChoice == "serial") return kSerialAdmission;
+  TORCH_CHECK(kAdmissionChoice == "parallel",
+              "RAGGED_POOL_CUDA_ADMISSION must be unset, serial or parallel");
+  return kParallelAdmission;
+}
+
+void check_admission_choice(int64_t admission) {
+  TORCH_CHECK(admission == kSerialAdmission || admission == kParallelAdmission,
+              "admission must be 0 for the serial check or 1 for the parallel check");
+}
+
+int64_t admission_blocks(int64_t items) {
+  const int64_t blocks = (items + kAdmissionItemsPerBlock - 1) / kAdmissionItemsPerBlock;
+  return blocks < 1 ? 1 : (blocks > kAdmissionMaximumBlocks ? kAdmissionMaximumBlocks : blocks);
+}
+
+// A grid of more than one block ORs into its status, so the status is zeroed
+// first on the same stream. A grid of one block stores its code and skips that.
+int64_t prepare_parallel_admission(int64_t items, int* status, cudaStream_t stream) {
+  const int64_t blocks = admission_blocks(items);
+  if (blocks > 1) C10_CUDA_CHECK(cudaMemsetAsync(status, 0, sizeof(int), stream));
+  return blocks;
+}
+
 void admit_contents(const at::Tensor& values, const at::Tensor& logits,
                     const at::Tensor& offsets, const at::Tensor* grad,
-                    cudaStream_t stream) {
+                    cudaStream_t stream, int64_t admission) {
+  check_admission_choice(admission);
   auto status = at::empty({1}, values.options().dtype(at::kInt));
+  const int64_t n = values.size(0), width = values.size(1), groups = offsets.numel() - 1;
+  const int64_t items = (groups + 1) + n * width + n + (grad ? groups * width : 0);
+  int* code = status.mutable_data_ptr<int>();
   AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_admission", [&] {
-    validate_contents<scalar_t><<<1, 1, 0, stream>>>(
-        values.const_data_ptr<scalar_t>(), logits.const_data_ptr<scalar_t>(),
-        offsets.const_data_ptr<int64_t>(), grad ? grad->const_data_ptr<scalar_t>() : nullptr,
-        values.size(0), values.size(1), offsets.numel() - 1, status.mutable_data_ptr<int>());
+    const scalar_t* grad_data = grad ? grad->const_data_ptr<scalar_t>() : nullptr;
+    if (admission == kParallelAdmission) {
+      const int64_t blocks = prepare_parallel_admission(items, code, stream);
+      validate_contents_parallel<scalar_t><<<blocks, kAdmissionThreads, 0, stream>>>(
+          values.const_data_ptr<scalar_t>(), logits.const_data_ptr<scalar_t>(),
+          offsets.const_data_ptr<int64_t>(), grad_data, n, width, groups, code);
+    } else {
+      validate_contents<scalar_t><<<1, 1, 0, stream>>>(
+          values.const_data_ptr<scalar_t>(), logits.const_data_ptr<scalar_t>(),
+          offsets.const_data_ptr<int64_t>(), grad_data, n, width, groups, code);
+    }
   });
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   int invalid = 0;
@@ -109,6 +209,12 @@ void admit_contents(const at::Tensor& values, const at::Tensor& logits,
   TORCH_CHECK(!(invalid & 8), "grad_output must be finite and within [-1000,1000]");
 }
 
+void admit_contents(const at::Tensor& values, const at::Tensor& logits,
+                    const at::Tensor& offsets, const at::Tensor* grad,
+                    cudaStream_t stream) {
+  admit_contents(values, logits, offsets, grad, stream, public_admission());
+}
+
 template <typename scalar_t>
 __global__ void validate_tangents(const scalar_t* dvalues, const scalar_t* dlogits,
                                   int64_t value_count, int64_t logit_count,
@@ -116,23 +222,46 @@ __global__ void validate_tangents(const scalar_t* dvalues, const scalar_t* dlogi
   // Tensor lengths come from admitted metadata. Offsets are never addresses here.
   int invalid = 0;
   for (int64_t i = 0; i < value_count; ++i) {
-    const double value = static_cast<double>(dvalues[i]);
-    if (!isfinite(value) || fabs(value) > 1000.0) invalid = 1;
+    if (outside_contract(dvalues[i])) invalid = 1;
   }
   for (int64_t i = 0; i < logit_count; ++i) {
-    const double value = static_cast<double>(dlogits[i]);
-    if (!isfinite(value) || fabs(value) > 1000.0) invalid = 1;
+    if (outside_contract(dlogits[i])) invalid = 1;
   }
   *status = invalid;
 }
 
+template <typename scalar_t>
+__global__ void __launch_bounds__(kAdmissionThreads) validate_tangents_parallel(
+    const scalar_t* dvalues, const scalar_t* dlogits, int64_t value_count,
+    int64_t logit_count, int* status) {
+  const int64_t first = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+  int invalid = 0;
+  for (int64_t i = first; i < value_count; i += stride) {
+    if (outside_contract(dvalues[i])) invalid = 1;
+  }
+  for (int64_t i = first; i < logit_count; i += stride) {
+    if (outside_contract(dlogits[i])) invalid = 1;
+  }
+  combine_status(invalid, status);
+}
+
 void admit_tangents(const at::Tensor& dvalues, const at::Tensor& dlogits,
                     cudaStream_t stream) {
+  const int64_t admission = public_admission();
   auto status = at::empty({1}, dvalues.options().dtype(at::kInt));
+  int* code = status.mutable_data_ptr<int>();
   AT_DISPATCH_FLOATING_TYPES(dvalues.scalar_type(), "ragged_cuda_tangent_admission", [&] {
-    validate_tangents<scalar_t><<<1, 1, 0, stream>>>(
-        dvalues.const_data_ptr<scalar_t>(), dlogits.const_data_ptr<scalar_t>(),
-        dvalues.numel(), dlogits.numel(), status.mutable_data_ptr<int>());
+    if (admission == kParallelAdmission) {
+      const int64_t blocks = prepare_parallel_admission(dvalues.numel() + dlogits.numel(), code, stream);
+      validate_tangents_parallel<scalar_t><<<blocks, kAdmissionThreads, 0, stream>>>(
+          dvalues.const_data_ptr<scalar_t>(), dlogits.const_data_ptr<scalar_t>(),
+          dvalues.numel(), dlogits.numel(), code);
+    } else {
+      validate_tangents<scalar_t><<<1, 1, 0, stream>>>(
+          dvalues.const_data_ptr<scalar_t>(), dlogits.const_data_ptr<scalar_t>(),
+          dvalues.numel(), dlogits.numel(), code);
+    }
   });
   C10_CUDA_KERNEL_LAUNCH_CHECK();
   int invalid = 0;
@@ -188,7 +317,6 @@ __global__ void pool_forward(const scalar_t* values, const scalar_t* logits,
 constexpr int kAdaptiveThreads = 256;
 constexpr int kAdaptiveWarps = kAdaptiveThreads / 32;
 constexpr int64_t kMaximumItems = 4096;
-constexpr unsigned kFullWarp = 0xffffffffu;
 
 // Butterfly reductions. Every lane ends with the same bits, because a + b
 // and b + a round identically.
@@ -529,17 +657,38 @@ int64_t public_forward_kernel() {
   return kAdaptiveForward;
 }
 
-at::Tensor forward_cuda(const at::Tensor& values, const at::Tensor& logits,
-                        const at::Tensor& offsets) {
-  const int64_t kernel = public_forward_kernel();
+void check_kernel_choice(int64_t kernel) {
+  TORCH_CHECK(kernel == kExistingForward || kernel == kAdaptiveForward,
+              "kernel must be 0 for the existing kernel or 1 for the adaptive kernel");
+}
+
+// What pool does, with both choices given.
+at::Tensor routed_forward(const at::Tensor& values, const at::Tensor& logits,
+                          const at::Tensor& offsets, int64_t admission, int64_t kernel) {
   check_metadata(values, logits, offsets);
   const c10::cuda::CUDAGuard guard(values.device());
   const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
-  admit_contents(values, logits, offsets, nullptr, stream);
+  admit_contents(values, logits, offsets, nullptr, stream, admission);
   auto output = at::zeros({offsets.numel() - 1, values.size(1)}, values.options());
   launch_forward(values, logits, offsets, output, kernel,
                  switch_length_for_width(values.size(1)), stream);
   return output;
+}
+
+at::Tensor forward_cuda(const at::Tensor& values, const at::Tensor& logits,
+                        const at::Tensor& offsets) {
+  const int64_t kernel = public_forward_kernel();
+  const int64_t admission = public_admission();
+  return routed_forward(values, logits, offsets, admission, kernel);
+}
+
+// The private route from COMPLETE_CALL.md. The choices are checked before
+// any tensor is read.
+at::Tensor route_forward_cuda(const at::Tensor& values, const at::Tensor& logits,
+                              const at::Tensor& offsets, int64_t admission, int64_t kernel) {
+  check_admission_choice(admission);
+  check_kernel_choice(kernel);
+  return routed_forward(values, logits, offsets, admission, kernel);
 }
 
 // Destroys the events it created, including after a failed check.
@@ -565,8 +714,7 @@ struct StudyEvents {
 std::tuple<at::Tensor, at::Tensor> forward_study_cuda(
     const at::Tensor& values, const at::Tensor& logits, const at::Tensor& offsets,
     int64_t kernel, int64_t switch_length, int64_t repeats) {
-  TORCH_CHECK(kernel == kExistingForward || kernel == kAdaptiveForward,
-              "kernel must be 0 for the existing kernel or 1 for the adaptive kernel");
+  check_kernel_choice(kernel);
   TORCH_CHECK(switch_length >= 0 && switch_length <= kMaximumItems,
               "switch_length must be in [0,4096]");
   // Each repeat queues three commands. Staying well under the driver's queue
@@ -624,15 +772,17 @@ std::tuple<at::Tensor, at::Tensor> forward_study_cuda(
   return {output, timing};
 }
 
-std::tuple<at::Tensor, at::Tensor> backward_cuda(
+// What _backward does, with the admission given. Only the existing backward
+// kernel exists so far.
+std::tuple<at::Tensor, at::Tensor> routed_backward(
     const at::Tensor& grad_output, const at::Tensor& values,
-    const at::Tensor& logits, const at::Tensor& offsets) {
+    const at::Tensor& logits, const at::Tensor& offsets, int64_t admission) {
   check_metadata(values, logits, offsets);
   check_grad_metadata(grad_output, values, offsets);
   const c10::cuda::CUDAGuard guard(values.device());
   const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
   const auto grad = grad_output.resolve_neg().contiguous();
-  admit_contents(values, logits, offsets, &grad, stream);
+  admit_contents(values, logits, offsets, &grad, stream, admission);
   auto grad_values = at::zeros_like(values);
   auto grad_logits = at::zeros_like(logits);
   const int64_t groups = offsets.numel() - 1;
@@ -647,6 +797,20 @@ std::tuple<at::Tensor, at::Tensor> backward_cuda(
     C10_CUDA_KERNEL_LAUNCH_CHECK();
   }
   return {grad_values, grad_logits};
+}
+
+std::tuple<at::Tensor, at::Tensor> backward_cuda(
+    const at::Tensor& grad_output, const at::Tensor& values,
+    const at::Tensor& logits, const at::Tensor& offsets) {
+  return routed_backward(grad_output, values, logits, offsets, public_admission());
+}
+
+std::tuple<at::Tensor, at::Tensor> route_backward_cuda(
+    const at::Tensor& grad_output, const at::Tensor& values, const at::Tensor& logits,
+    const at::Tensor& offsets, int64_t admission, int64_t kernel) {
+  check_admission_choice(admission);
+  TORCH_CHECK(kernel == kExistingForward, "kernel must be 0 for the existing backward kernel");
+  return routed_backward(grad_output, values, logits, offsets, admission);
 }
 
 at::Tensor jvp_cuda(const at::Tensor& values, const at::Tensor& logits,
@@ -718,6 +882,8 @@ TORCH_LIBRARY(ragged_pool_cuda, library) {
   library.def("_jvp(Tensor values, Tensor logits, Tensor offsets, Tensor dvalues, Tensor dlogits) -> Tensor");
   library.def("_double_backward(Tensor grad_grad_values, Tensor grad_grad_logits, Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor, Tensor)");
   library.def("_forward_study(Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor)");
+  library.def("_route_forward(Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> Tensor");
+  library.def("_route_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> (Tensor, Tensor)");
 }
 TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("pool", forward_cuda);
@@ -725,6 +891,8 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
   library.impl("_forward_study", forward_study_cuda);
+  library.impl("_route_forward", route_forward_cuda);
+  library.impl("_route_backward", route_backward_cuda);
 }
 // Inspect original primals before a generic Negative fallback could copy them.
 // Backward intentionally resolves only its admitted logical upstream gradient.
@@ -734,6 +902,8 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, Negative, library) {
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
   library.impl("_forward_study", forward_study_cuda);
+  library.impl("_route_forward", route_forward_cuda);
+  library.impl("_route_backward", route_backward_cuda);
 }
 
 // Setuptools exports this CPython symbol on Windows. Tensor calls use the
