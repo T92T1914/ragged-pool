@@ -214,10 +214,13 @@ def test_both_readings_of_no_slower(study, p, o, exactly, with_band):
 @pytest.mark.parametrize("name, p, o, passes", (
     ("balanced", 10.0, 10.0, True),          # A tie passes on a shape that does work.
     ("balanced", 10.05, 10.0, False),        # One twentieth slower fails there.
+    ("balanced", 9.95, 10.0, True),          # One twentieth faster passes.
     ("balanced", 9.0, 10.0, True),
     ("empty_groups", 11.0, 10.0, True),      # Exactly 10 percent above O passes on equal work.
+    ("empty_groups", 10.95, 10.0, True),
     ("empty_groups", 11.05, 10.0, False),
     ("empty_batch", 9.0, 10.0, True),
+    ("empty_batch", 8.95, 10.0, True),       # More than 10 percent faster also passes, since the reading is no slower.
     ("empty_batch", 33.0, 30.0, True),       # 30 and 33 microseconds are whole twentieths, so no float rounding.
     ("empty_batch", 33.05, 30.0, False),
 ))

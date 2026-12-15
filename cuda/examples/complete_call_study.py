@@ -682,10 +682,15 @@ def run(arguments):
                           "chains": "every pair a chain implies is judged, see judge in forward_study.py"},
             "admission_share": "median of the admission scope over the median of the complete call, same route "
                                "and shape, in percent, held when inside the predicted range with its ends",
-            "default": "three readings of no slower for the 28 rows, in twentieths of a microsecond: exactly, P "
-                       "below O, with the band, unless O is more than 10 percent below P, and the decided reading "
-                       "T chose before this run, which alone decides: P at or below O on the twelve shapes that "
-                       "do work, and P at most 10 percent above O on empty_batch and empty_groups",
+            "default": {
+                "rows": "the complete call and the step on each of the fourteen shapes, 28 rows, judged in "
+                        "twentieths of a microsecond",
+                "exactly": "P below O",
+                "with_band": "P passes unless O is more than 10 percent below P",
+                "decided": "the reading T chose before this run, which alone decides finish line 6: P at or below "
+                           "O on the twelve shapes that do work, and P at most 10 percent above O on empty_batch "
+                           "and empty_groups",
+            },
         },
         "cases": [],
     }
