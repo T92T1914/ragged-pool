@@ -2,7 +2,7 @@
 import importlib.util
 import unittest
 
-from build_site import FILES, ROOT, validate_page, validate_sources
+from build_site import FILES, FIGURE, ROOT, build_record, validate_page, validate_sources
 
 
 class StaticPageTests(unittest.TestCase):
@@ -19,6 +19,26 @@ class StaticPageTests(unittest.TestCase):
         renderer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(renderer)
         self.assertEqual(renderer.check_receipt(), [])
+
+    def test_page_names_the_project_first(self):
+        self.assertIn("<title>Ragged Pool | Trinidy Farris</title>", self.page)
+        head = self.page.index('<header class="site-head">')
+        for later in ('<nav ', 'id="appearance"', "TRANSLATION.md"):
+            with self.subTest(after=later):
+                self.assertLess(head, self.page.index(later))
+        self.assertLess(self.page.index("<h1>Ragged Pool</h1>"), self.page.index("<nav "))
+        self.assertEqual(self.page.count("<h1"), 1)
+
+    def test_diagram_record_links_leave_the_reader_text(self):
+        for note in ("diagram source", "rendering receipt", "full size narrow edition"):
+            with self.subTest(note=note):
+                self.assertNotIn(note, self.page.lower())
+        self.assertIn('href="site-record.json"', self.page)
+        record = build_record("0" * 40, False, validate_sources())
+        self.assertTrue(record["figure_source"].endswith(f"/{FIGURE}/docs/render_pooling_example.py"))
+        self.assertTrue(record["figure_rendering_receipt"].endswith(f"/{FIGURE}/docs/ragged-pool-rendering.json"))
+        self.assertEqual(set(record["figure_editions"].values()),
+                         {"ragged-pool-obscur.png", "ragged-pool-obscur-narrow.png"})
 
     def test_missing_image_alternative_is_refused(self):
         changed = self.page.replace('alt="Conceptual CPU example:', 'data-description="Conceptual CPU example:')
