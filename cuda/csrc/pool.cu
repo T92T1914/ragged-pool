@@ -8,8 +8,10 @@
 #include <cuda_runtime.h>
 #include <math_constants.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -911,6 +913,37 @@ int64_t public_backward_kernel() {
   return kAdaptiveBackward;
 }
 
+// Launch one backward kernel on admitted inputs. Every entry of both
+// gradients belongs to a group, so each launch writes all of them.
+void launch_backward(const at::Tensor& grad, const at::Tensor& values, const at::Tensor& logits,
+                     const at::Tensor& offsets, at::Tensor& grad_values, at::Tensor& grad_logits,
+                     int64_t kernel, int64_t switch_length, cudaStream_t stream) {
+  const int64_t groups = offsets.numel() - 1, width = values.size(1);
+  if (groups == 0) return;
+  AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_backward", [&] {
+    if (kernel == kExistingBackward) {
+      pool_backward<scalar_t><<<groups, 1, 0, stream>>>(
+          grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
+          logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(),
+          width, grad_values.mutable_data_ptr<scalar_t>(),
+          grad_logits.mutable_data_ptr<scalar_t>());
+    } else {
+      // As in the forward launch, with one more row for y. At the bounds that
+      // is 41984 bytes, and 64 more are static, under the 48 KiB a launch may
+      // request without opting in.
+      const int64_t capacity = values.size(0);
+      const size_t bytes =
+          static_cast<size_t>(capacity + (kAdaptiveWarps + 1) * width) * sizeof(double);
+      pool_backward_adaptive<scalar_t><<<groups, kAdaptiveThreads, bytes, stream>>>(
+          grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
+          logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(), width,
+          capacity, switch_length, grad_values.mutable_data_ptr<scalar_t>(),
+          grad_logits.mutable_data_ptr<scalar_t>());
+    }
+  });
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
 // What _backward does, with both choices given.
 std::tuple<at::Tensor, at::Tensor> routed_backward(
     const at::Tensor& grad_output, const at::Tensor& values,
@@ -923,32 +956,8 @@ std::tuple<at::Tensor, at::Tensor> routed_backward(
   admit_contents(values, logits, offsets, &grad, stream, admission);
   auto grad_values = at::zeros_like(values);
   auto grad_logits = at::zeros_like(logits);
-  const int64_t groups = offsets.numel() - 1;
-  if (groups > 0) {
-    const int64_t width = values.size(1);
-    AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_backward", [&] {
-      if (kernel == kExistingBackward) {
-        pool_backward<scalar_t><<<groups, 1, 0, stream>>>(
-            grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
-            logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(),
-            width, grad_values.mutable_data_ptr<scalar_t>(),
-            grad_logits.mutable_data_ptr<scalar_t>());
-      } else {
-        // As in the forward launch, with one more row for y. At the bounds that
-        // is 41984 bytes, and 64 more are static, under the 48 KiB a launch may
-        // request without opting in.
-        const int64_t capacity = values.size(0);
-        const size_t bytes =
-            static_cast<size_t>(capacity + (kAdaptiveWarps + 1) * width) * sizeof(double);
-        pool_backward_adaptive<scalar_t><<<groups, kAdaptiveThreads, bytes, stream>>>(
-            grad.const_data_ptr<scalar_t>(), values.const_data_ptr<scalar_t>(),
-            logits.const_data_ptr<scalar_t>(), offsets.const_data_ptr<int64_t>(), width,
-            capacity, switch_length_for_width(width), grad_values.mutable_data_ptr<scalar_t>(),
-            grad_logits.mutable_data_ptr<scalar_t>());
-      }
-    });
-    C10_CUDA_KERNEL_LAUNCH_CHECK();
-  }
+  launch_backward(grad, values, logits, offsets, grad_values, grad_logits, kernel,
+                  switch_length_for_width(values.size(1)), stream);
   return {grad_values, grad_logits};
 }
 
@@ -966,6 +975,107 @@ std::tuple<at::Tensor, at::Tensor> route_backward_cuda(
   check_admission_choice(admission);
   check_kernel_choice(kernel);
   return routed_backward(grad_output, values, logits, offsets, admission, kernel);
+}
+
+// The private admission study from COMPLETE_CALL.md. Each repeat waits for
+// the stream outside the timed span, then reads the host clock around the
+// whole admission of a call, from the status allocation to the last check.
+// The result holds those spans in microseconds. With repeats = 0 it admits
+// once untimed, so a refusal still reaches Python.
+at::Tensor admission_study_cuda(const at::Tensor& values, const at::Tensor& logits,
+                                const at::Tensor& offsets,
+                                const std::optional<at::Tensor>& grad_output,
+                                int64_t admission, int64_t repeats) {
+  check_admission_choice(admission);
+  TORCH_CHECK(repeats >= 0 && repeats <= 1000, "repeats must be in [0,1000]");
+  check_metadata(values, logits, offsets);
+  if (grad_output.has_value()) check_grad_metadata(*grad_output, values, offsets);
+  const c10::cuda::CUDAGuard guard(values.device());
+  const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
+  // A backward call makes this contiguous copy before its admission starts.
+  const at::Tensor grad =
+      grad_output.has_value() ? grad_output->resolve_neg().contiguous() : at::Tensor();
+  const at::Tensor* checked = grad_output.has_value() ? &grad : nullptr;
+  auto timing = at::empty({repeats}, at::TensorOptions().dtype(at::kDouble));
+  if (repeats == 0) {
+    admit_contents(values, logits, offsets, checked, stream, admission);
+    return timing;
+  }
+  auto* times = timing.mutable_data_ptr<double>();
+  for (int64_t r = 0; r < repeats; ++r) {
+    C10_CUDA_CHECK(cudaStreamSynchronize(stream));
+    const auto begin = std::chrono::steady_clock::now();
+    admit_contents(values, logits, offsets, checked, stream, admission);
+    const auto end = std::chrono::steady_clock::now();
+    times[r] = std::chrono::duration<double, std::micro>(end - begin).count();
+  }
+  return timing;
+}
+
+// The private backward study from COMPLETE_CALL.md. It admits once with the
+// public admission, then times one backward kernel as forward_study_cuda times
+// a forward kernel: the milliseconds of each launch from its own event pair
+// behind the same stream hold, then the span from the first start to the
+// last stop. The gradients are the same after every launch.
+std::tuple<at::Tensor, at::Tensor, at::Tensor> backward_study_cuda(
+    const at::Tensor& grad_output, const at::Tensor& values, const at::Tensor& logits,
+    const at::Tensor& offsets, int64_t kernel, int64_t switch_length, int64_t repeats) {
+  check_kernel_choice(kernel);
+  TORCH_CHECK(switch_length >= 0 && switch_length <= kMaximumItems,
+              "switch_length must be in [0,4096]");
+  TORCH_CHECK(repeats >= 0 && repeats <= 200, "repeats must be in [0,200]");
+  check_metadata(values, logits, offsets);
+  check_grad_metadata(grad_output, values, offsets);
+  const c10::cuda::CUDAGuard guard(values.device());
+  const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
+  const auto grad = grad_output.resolve_neg().contiguous();
+  admit_contents(values, logits, offsets, &grad, stream);
+  auto grad_values = at::zeros_like(values);
+  auto grad_logits = at::zeros_like(logits);
+  auto timing = at::empty({repeats == 0 ? 0 : repeats + 1}, at::TensorOptions().dtype(at::kDouble));
+  if (repeats == 0) {
+    launch_backward(grad, values, logits, offsets, grad_values, grad_logits, kernel,
+                    switch_length, stream);
+    return {grad_values, grad_logits, timing};
+  }
+  StudyEvents owned;
+  const cudaEvent_t held = owned.add();
+  std::vector<cudaEvent_t> starts, stops;
+  for (int64_t r = 0; r < repeats; ++r) {
+    starts.push_back(owned.add());
+    stops.push_back(owned.add());
+  }
+  unsigned long long hold = 5000000ull;
+  for (int attempt = 0;; ++attempt) {
+    hold_stream<<<1, 1, 0, stream>>>(hold);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    C10_CUDA_CHECK(cudaEventRecord(held, stream));
+    for (int64_t r = 0; r < repeats; ++r) {
+      C10_CUDA_CHECK(cudaEventRecord(starts[r], stream));
+      launch_backward(grad, values, logits, offsets, grad_values, grad_logits, kernel,
+                      switch_length, stream);
+      C10_CUDA_CHECK(cudaEventRecord(stops[r], stream));
+    }
+    const cudaError_t state = cudaEventQuery(held);
+    if (state == cudaErrorNotReady) {
+      (void)cudaGetLastError();  // Not ready is a state, not a failure.
+      break;
+    }
+    C10_CUDA_CHECK(state);
+    TORCH_CHECK(attempt < 4, "the stream hold ended before the host enqueued the timed launches");
+    hold *= 4;
+  }
+  C10_CUDA_CHECK(cudaEventSynchronize(stops.back()));
+  auto* times = timing.mutable_data_ptr<double>();
+  for (int64_t r = 0; r < repeats; ++r) {
+    float milliseconds = 0.0f;
+    C10_CUDA_CHECK(cudaEventElapsedTime(&milliseconds, starts[r], stops[r]));
+    times[r] = milliseconds;
+  }
+  float span = 0.0f;
+  C10_CUDA_CHECK(cudaEventElapsedTime(&span, starts.front(), stops.back()));
+  times[repeats] = span;
+  return {grad_values, grad_logits, timing};
 }
 
 at::Tensor jvp_cuda(const at::Tensor& values, const at::Tensor& logits,
@@ -1039,6 +1149,8 @@ TORCH_LIBRARY(ragged_pool_cuda, library) {
   library.def("_forward_study(Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor)");
   library.def("_route_forward(Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> Tensor");
   library.def("_route_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> (Tensor, Tensor)");
+  library.def("_admission_study(Tensor values, Tensor logits, Tensor offsets, Tensor? grad_output, int admission, int repeats) -> Tensor");
+  library.def("_backward_study(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor, Tensor)");
 }
 TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("pool", forward_cuda);
@@ -1048,6 +1160,8 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("_forward_study", forward_study_cuda);
   library.impl("_route_forward", route_forward_cuda);
   library.impl("_route_backward", route_backward_cuda);
+  library.impl("_admission_study", admission_study_cuda);
+  library.impl("_backward_study", backward_study_cuda);
 }
 // Inspect original primals before a generic Negative fallback could copy them.
 // Backward intentionally resolves only its admitted logical upstream gradient.
@@ -1059,6 +1173,8 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, Negative, library) {
   library.impl("_forward_study", forward_study_cuda);
   library.impl("_route_forward", route_forward_cuda);
   library.impl("_route_backward", route_backward_cuda);
+  library.impl("_admission_study", admission_study_cuda);
+  library.impl("_backward_study", backward_study_cuda);
 }
 
 // Setuptools exports this CPython symbol on Windows. Tensor calls use the

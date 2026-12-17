@@ -229,6 +229,8 @@ Finish line 6 lets `adaptive` and the new backward become the default only if th
 
 The record keeps both readings for every row. By the predictions above, `P` passes all 28 rows with the band, and passes the 24 rows of the other twelve shapes exactly, with no prediction for the four rows of the two empty shapes.
 
+My Decided 52 of December 4, given before any timing, chose a third reading that joins the two. On the 24 rows of the twelve shapes that do work, `P` passes a row only when its median is at or below the median of `O`, so a tie passes and anything slower fails. On the four rows of Empty batch and Empty groups, where both routes do the same work, `P` passes when its median is at most 10 percent above the median of `O`, the upper side of the band of `P ≈ O`, and passes whenever it is faster, because a strict comparison of equal work only measures chance. Both compare whole twentieths of a microsecond, as the chains do. The record stores this reading beside the other two for every row, counts the rows it passes, and it alone decides finish line 6.
+
 ### Where I expect a miss to come from
 
 1. The admission shares rest on assumption 2, which no record measures. If the launch, the copy and the wait take 10 microseconds and not 16, every share of the new route falls by about a third and several land below their range.

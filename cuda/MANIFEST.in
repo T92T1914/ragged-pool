@@ -27,6 +27,10 @@ include evidence/stochastic-resume-windows-sm89-20261022.json
 include evidence/functional-map-windows-sm89-20261022.json
 include evidence/forward-kernel-study-windows-sm89-20261122.json
 include evidence/forward-switch-study-windows-sm89-20261122.json
+include evidence/complete-call-study-windows-sm89-20261215.json
+include evidence/complete_call_study-f008078-trace-O.json
+include evidence/complete_call_study-f008078-trace-P.json
+include evidence/complete_call_study-f008078-trace-C.json
 recursive-include src *.py
 recursive-include examples *.py
 recursive-include tests *.py
