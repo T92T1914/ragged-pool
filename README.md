@@ -145,11 +145,13 @@ sanitizer limits. The companion's [forward kernel note](cuda/FORWARD_KERNEL.md)
 and [complete call note](cuda/COMPLETE_CALL.md) add a parallel forward kernel, a
 parallel admission check and a parallel backward kernel, now the companion's
 defaults, with every prediction committed before it was timed on that card and
-no general speed claim. No Compute Sanitizer run covers the admission check or
-the backward kernel yet. The coinstallation and
-cross device resume guides retain the exact 0.1.0 wheel pair and link immutable
-historical source recipes. The 0.2.0 CPU release does not qualify a replacement
-pair or expand the CPU wheel's contract.
+no general speed claim. The complete call study held 66 of its 73 predictions.
+In its forward plus backward step the eager PyTorch composition finished first,
+as predicted, on one of the fourteen shapes, Skewed full batch. No Compute
+Sanitizer run covers the admission check or the backward kernel yet. The
+coinstallation and cross device resume guides retain the exact 0.1.0 wheel pair
+and link immutable historical source recipes. The 0.2.0 CPU release does not
+qualify a replacement pair or expand the CPU wheel's contract.
 
 ## What the checks mean
 
