@@ -100,6 +100,8 @@ jobs:
           fi
           "$python" -I scripts/check_sdist.py --checkout "$GITHUB_WORKSPACE" --sdist "${sdists[0]}" --output "$RAGGED_EVIDENCE/sdist.json" --extract "$RUNNER_TEMP/ragged-sdist-source"
           cat "$RAGGED_EVIDENCE/sdist.json"
+          # The CUDA companion's sdist must ship every record under cuda/evidence.
+          "$python" -I tools/test_cuda_sdist.py -v 2>&1 | tee "$RAGGED_EVIDENCE/cuda-sdist.log"
           echo "RAGGED_SDIST=${sdists[0]}" >> "$GITHUB_ENV"
 
       - name: Build the optimized wheel from the validated source archive

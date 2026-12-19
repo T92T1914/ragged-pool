@@ -19,6 +19,7 @@ build_python=/tmp/ragged-build/bin/python
 "$build_python" -m pip --isolated install -r requirements-lock.txt
 "$build_python" -I -c 'from setuptools.build_meta import build_sdist; build_sdist("/tmp/ragged-sdist")'
 "$build_python" -I scripts/check_sdist.py --checkout "$PWD" --sdist /tmp/ragged-sdist/ragged_pool-0.2.0.tar.gz --extract /tmp/ragged-source --output /tmp/ragged-sdist.json
+"$build_python" -I tools/test_cuda_sdist.py -v
 cd /tmp
 "$build_python" -m pip --isolated wheel /tmp/ragged-sdist/ragged_pool-0.2.0.tar.gz --no-build-isolation --no-deps --wheel-dir /tmp/ragged-wheels
 ```
@@ -26,6 +27,8 @@ cd /tmp
 The backend call is the supported PEP 517 `build_sdist` hook in a fresh Python process, using the already installed pinned build requirements. Pip then builds from the archive. This is deliberately one route, without a custom backend or another build frontend. [PEP 517](https://peps.python.org/pep-0517/) and the [pinned setuptools backend](https://github.com/pypa/setuptools/blob/v80.9.0/setuptools/build_meta.py) describe those interfaces.
 
 The archive includes the Python and C++ implementation, tests and their helpers, consumers, dependency pins and license/attribution files. The checker compares those bytes with the source, rejects ambiguous paths and previously built binaries, then extracts into a new owned directory. Baseline source packaging omitted test helpers even though it included the `test_*.py` files. Explicit manifest entries fix that practical reproduction gap.
+
+`tools/test_cuda_sdist.py` builds the CUDA companion's source distribution the same way from a copy of `cuda` without `setup.py`, which needs the CUDA build of torch, and fails when any record under `cuda/evidence` is missing from it.
 
 ## Installed acceptance
 
