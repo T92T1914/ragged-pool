@@ -14,6 +14,8 @@ RELEASE = "ddf8002cfd351723ff7a9e6c7471a966b8fe33db"
 THEME = "7a57fe750ff50205a17e1d342106a0d3f2777159"
 FIGURE = "bb59fe1aba6297458bed1478c43aabe72c220c64"
 RECEIPT = "docs/ragged-pool-rendering.json"
+RENDERER = "docs/render_pooling_example.py"
+BLOB = "https://github.com/T92T1914/ragged-pool/blob"
 FILES = {
     "site/index.html": "index.html",
     "site/style.css": "style.css",
@@ -101,6 +103,8 @@ def validate_sources(root=ROOT):
             if reference.startswith(marker):
                 local = root / urlsplit(reference[len(marker):]).path
                 require(local.is_file(), f"Missing referenced project source: {local.name}")
+    for name in (RENDERER, RECEIPT):
+        require((root / name).is_file(), f"Missing diagram record source: {name}")
     style = files["style.css"].decode("utf-8")
     require(THEME in style, "Missing pinned family source")
     require("filter:" not in style, "Original media must not be recolored")
@@ -125,14 +129,9 @@ def source_identity(root):
     return revision, bool(status)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-built", action="store_true",
-                        help="Compare an existing build with the current static sources")
-    args = parser.parse_args()
-    files = validate_sources()
-    revision, dirty = source_identity(ROOT)
-    record = {
+def build_record(revision, dirty, files):
+    # The diagram source and receipt links live here, not in the page text.
+    return {
         "schema_version": 1,
         "presentation_revision": revision,
         "presentation_worktree_dirty": dirty,
@@ -140,10 +139,24 @@ def main():
         "theme_revision": THEME,
         "figure_revision": FIGURE,
         "figure_kind": "Conceptual CPU diagram on Obscur, not a new execution",
+        "figure_source": f"{BLOB}/{FIGURE}/{RENDERER}",
+        "figure_rendering_receipt": f"{BLOB}/{FIGURE}/{RECEIPT}",
+        "figure_editions": {"wide": "ragged-pool-obscur.png",
+                            "narrow": "ragged-pool-obscur-narrow.png"},
         "evaluation_rerun": False,
         "files_sha256": {name: hashlib.sha256(data).hexdigest()
                          for name, data in sorted(files.items())},
     }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check-built", action="store_true",
+                        help="Compare an existing build with the current static sources")
+    args = parser.parse_args()
+    files = validate_sources()
+    revision, dirty = source_identity(ROOT)
+    record = build_record(revision, dirty, files)
     output = ROOT / "_site"
     expected = set(files) | {"site-record.json"}
     if output.exists():

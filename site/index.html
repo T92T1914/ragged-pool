@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="description" content="See how unequal groups become weighted summary vectors, then inspect the bounded PyTorch layer, native gradients and installed training example.">
-  <title>Ragged Pooling for PyTorch | Trinidy Farris</title>
+  <title>Ragged Pool | Trinidy Farris</title>
   <link rel="canonical" href="https://t92t1914.github.io/ragged-pool/">
   <script src="appearance.js"></script>
   <link rel="stylesheet" href="style.css">
@@ -12,9 +12,13 @@
 <body>
 <a class="skip" href="#main">Skip to the pooling example</a>
 <div class="wrap">
+  <header class="site-head">
+    <h1>Ragged Pool</h1>
+    <p class="lead">Ragged Pool is a PyTorch extension that pools groups of different sizes into one weighted vector per group, with the CPU math in C++ and a readable reference in Python.</p>
+  </header>
   <nav aria-label="Project navigation">
-    <a href="https://github.com/T92T1914">Portfolio</a>
-    <a href="https://github.com/T92T1914/ragged-pool">README and source</a>
+    <a href="https://github.com/T92T1914/ragged-pool">Source on GitHub</a>
+    <a href="https://github.com/T92T1914">More projects</a>
     <a href="https://github.com/T92T1914/T92T1914/blob/main/TRANSLATION.md">Read in another language</a>
   </nav>
   <div class="appearance-control">
@@ -27,9 +31,9 @@
     <noscript><small>Obscur appearance. Enable JavaScript to choose Clair or Auto.</small></noscript>
   </div>
   <main id="main">
-    <header>
+    <header class="hero">
       <p class="eyebrow">Python, C++ and framework integration</p>
-      <h1>Different group sizes. <br>One summary each.</h1>
+      <h2 class="hero-title">Different group sizes. <br>One summary each.</h2>
       <p class="lead">A model can receive two items in one group, three in another and none in the next.
         This small PyTorch layer turns each group into one vector, using learned scores to decide how much each item contributes.</p>
       <p>C++ implements the CPU forward and backward operations. Python supplies a readable reference and connects the native operation to training.
@@ -49,10 +53,7 @@
       </a>
       <figcaption>The nonempty groups use softmax weights and the empty group returns a zero vector.
         First order training reaches values and scores, while offsets describe group boundaries and receive no gradients.
-        This is a conceptual illustration, with no measured speed or model quality result.
-        <a href="https://github.com/T92T1914/ragged-pool/blob/bb59fe1aba6297458bed1478c43aabe72c220c64/docs/render_pooling_example.py">Diagram source</a>,
-        <a href="https://github.com/T92T1914/ragged-pool/blob/bb59fe1aba6297458bed1478c43aabe72c220c64/docs/ragged-pool-rendering.json">rendering receipt</a> and
-        <a href="ragged-pool-obscur-narrow.png">full size narrow edition</a>.</figcaption>
+        This is a conceptual illustration, with no measured speed or model quality result.</figcaption>
     </figure>
 
     <section id="worked-example" class="panel" aria-labelledby="numbers-title">
@@ -133,7 +134,7 @@ output  ≈ [[0.5, 3], [0, 0]]</code></pre>
   <footer>
     <p>Built by <a href="https://github.com/T92T1914">Trinidy Farris</a>.
       <a href="https://github.com/T92T1914/ragged-pool">Project README</a> ·
-      <a href="site-record.json">Page source and asset record</a></p>
+      <a href="site-record.json">Page, diagram and asset record</a></p>
     <p class="fine">The page uses local Inter when available, with system font fallbacks for other visitors.
       The existing diagrams contain painted Inter glyphs. No font download, analytics or browser training is required.</p>
   </footer>
