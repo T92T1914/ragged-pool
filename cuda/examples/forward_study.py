@@ -240,6 +240,9 @@ def oracle(values, logits, offsets):
 
 
 def native(name):
+    # _forward_study runs the admission this process chose. Every record of this study used the
+    # single thread check, the default then, so a run that should match them sets
+    # RAGGED_POOL_CUDA_ADMISSION=serial.
     def call(values, logits, offsets):
         kernel, switch_length = launch_arguments(name, values.shape[1])
         return torch.ops.ragged_pool_cuda._forward_study.default(values, logits, offsets, kernel, switch_length, 0)[0]

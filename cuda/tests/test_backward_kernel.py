@@ -212,7 +212,7 @@ def test_float64_finite_differences_agree_on_both_sides_of_the_switch(width):
 @pytest.mark.parametrize("kernel", (EXISTING, ADAPTIVE))
 def test_the_backward_route_matches_the_public_backward_when_their_choices_match(kernel):
     values, logits, offsets, upstream = batch([3, 0, 40, 1], 9, torch.float64, seed=73600)
-    chosen = ADAPTIVE if os.environ.get("RAGGED_POOL_CUDA_BACKWARD") == "adaptive" else EXISTING
+    chosen = EXISTING if os.environ.get("RAGGED_POOL_CUDA_BACKWARD") == "existing" else ADAPTIVE
     public = torch.ops.ragged_pool_cuda._backward.default(upstream, values, logits, offsets)
     routed = route_backward(upstream, values, logits, offsets, SERIAL, kernel)
     matches = all(same_bytes(first, second) for first, second in zip(public, routed))
@@ -256,7 +256,8 @@ def child_backward(setting):
 
 def test_environment_switch_selects_the_public_backward_for_the_whole_process():
     # The profiler names the kernel the public backward launched: adaptive, then existing.
-    assert child_backward(None) == "0 1"
+    # Unset selects the adaptive backward, the default since the complete call study.
+    assert child_backward(None) == "1 0"
     assert child_backward("existing") == "0 1"
     assert child_backward("adaptive") == "1 0"
     assert child_backward("fastest") == "refused True"
