@@ -5,6 +5,7 @@ pairs with the pinned torch. The rest of the package does not import it unless
 RAGGED_POOL_CUDA_FORWARD=triton selects this kernel for the public pool.
 """
 import torch
+from torch.library import wrap_triton  # torch finds the kernel for its compile cache key by this bare name
 
 try:
     import triton
@@ -49,8 +50,8 @@ def ragged_pool_triton_kernel(values_ptr, logits_ptr, offsets_ptr, output_ptr,
             denominator += tl.sum(weight, axis=0)
             for first in range(0, tl.minimum(stop - base, SCAN), ITEMS):
                 place = first + row
-                # The gather hands the weights over in shared memory. Without it Triton computes
-                # the exponentials again in every lane that needs them, once for each column.
+                # The gather lets the threads share the weights. Without it Triton computes a
+                # weight again in every thread that holds values of its row.
                 shared = tl.gather(weight, place, axis=0)
                 pooled = base + place
                 entry = tl.load(values_ptr + pooled[:, None] * D + column[None, :],
@@ -78,7 +79,7 @@ def _pool_triton(values: torch.Tensor, logits: torch.Tensor, offsets: torch.Tens
     # D is a compile time constant of the kernel, so a traced graph is tied to its D.
     width = int(values.shape[1])
     columns, items = block_shape(width)
-    torch.library.wrap_triton(ragged_pool_triton_kernel)[(offsets.shape[0] - 1,)](
+    wrap_triton(ragged_pool_triton_kernel)[(offsets.shape[0] - 1,)](
         values, logits, offsets, output, D=width, COLUMNS=columns, ITEMS=items, SCAN=SCAN_ITEMS,
         num_warps=WARPS)
     return output
@@ -87,6 +88,17 @@ def _pool_triton(values: torch.Tensor, logits: torch.Tensor, offsets: torch.Tens
 # The gradients come from the native backward, which copies the upstream gradient
 # into a contiguous tensor before it reads it.
 _pool_triton.register_autograd(_backward, setup_context=_setup_context)
+
+
+def _refuse_negative_view(values, logits, offsets):
+    raise RuntimeError("logical negative primal views are not supported")
+
+
+# The dispatcher would resolve a negative view before the operation could refuse it, so the
+# refusal sits at the Negative key, where the native operations have theirs. A compiled call
+# reaches it too. The registration lasts as long as this object.
+_negative_views = torch.library.Library("ragged_pool_cuda", "IMPL", "Negative")
+_negative_views.impl("pool_triton", _refuse_negative_view)
 
 
 def ragged_pool_triton(values, logits, offsets):
@@ -98,8 +110,4 @@ def ragged_pool_triton(values, logits, offsets):
     """
     if values.device.type == "cuda" and values.device.index != torch.cuda.current_device():
         raise RuntimeError("ragged_pool_triton needs its inputs on the current CUDA device")
-    # The dispatcher resolves a negative view before the operation could refuse it, so the
-    # originals are checked here. The pinned Dynamo cannot trace is_neg, as in padded.py.
-    if not torch.compiler.is_compiling() and (values.is_neg() or logits.is_neg() or offsets.is_neg()):
-        raise RuntimeError("logical negative primal views are not supported")
     return torch.ops.ragged_pool_cuda.pool_triton.default(values, logits, offsets)

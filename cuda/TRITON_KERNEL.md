@@ -21,10 +21,12 @@ The first version of the kernel had two loops and no gather. It computed the wei
 
 | Version | Weights and denominator | One step of 16 items, float32 | One step of 16 items, float64 |
 | --- | --- | --- | --- |
-| Without the gather | inside the step | 221 | 204 |
-| With the gather | 31 and 30 for each 256 items | 18 | 10 |
+| Without the gather | inside the step | 103 | 124 |
+| With the gather | 31 and 30 for each 256 items | 32 | 14 |
 
-Without the gather every thread computed nine exponentials in a step, 2304 across the block for 16 items. A thread needs the weight of every row it holds values from, and 128 columns put the same row in 128 threads. Triton can send the weights to them through shared memory or let each thread compute them again. Its pass [RemoveLayoutConversions](https://github.com/triton-lang/triton/blob/v3.5.1/lib/Dialect/TritonGPU/Transforms/RemoveLayoutConversions.cpp) compares the two by the bytes of the block. It charges 32 for each byte sent through shared memory and 8 for each byte of an exponential, and it counts the 16 weights of the block and not the 256 threads that compute them. It also does not know that this card runs double precision at 1/64 of the single precision rate. So it chose to compute them again. A gather always goes through shared memory, and with it each exponential is computed once.
+The count depends on the alignment of the pointers. Triton marks a pointer that is aligned to 16 bytes, as torch's allocations are, and a thread then holds four float32 or two float64 values side by side. The table was counted with that mark on all four pointers. An earlier count on the same day left the mark out and gave 221 and 204 without the gather and 18 and 10 with it, which describes a layout an ordinary call does not get.
+
+Without the gather every thread computed three exponentials in a float32 step and five in a float64 step, 768 and 1280 across the block for 16 items. A thread needs the weight of every row it holds values from, and with 128 columns a row is spread over 32 threads in float32 and 64 in float64. Triton can send the weights to them through shared memory or let each thread compute them again. Its pass [RemoveLayoutConversions](https://github.com/triton-lang/triton/blob/v3.5.1/lib/Dialect/TritonGPU/Transforms/RemoveLayoutConversions.cpp) compares the two by the bytes of the block. It charges 32 for each byte sent through shared memory and 8 for each byte of an exponential, and it counts the 16 weights of the block and not the 256 threads that compute them. It also does not know that an RTX 4090 runs double precision at 1/64 of the single precision rate. So it chose to compute them again. With the gather a thread computes one exponential for each 256 items at each of the five widths that were compiled, 1, 8, 16, 32 and 128.
 
 ## Arithmetic
 
@@ -38,11 +40,15 @@ Maximum, exponentials, sums and the division are in `double`, as in the other ke
 
 `ragged_pool_cuda::pool_triton` is registered with `torch.library.triton_op`, and it launches the kernel through `torch.library.wrap_triton`. Before the launch it calls the native operation `_admitted_output`, which runs the same metadata and content checks as `pool` and returns the zero filled output. The kernel writes into that tensor, so in a traced graph the launch depends on the admission.
 
+A logical negative view is refused at the dispatcher's `Negative` key, as the native operations do it, so a direct call of the operation and a compiled call refuse it too.
+
+`torch.compile` keeps compiled graphs on disk, and torch puts the source of the kernel into the key it finds them by. It looks for the kernel by the bare name `wrap_triton` in the body of the operation, so the module calls it by that name. The Python around the kernel is not in the key. After a change to `block_shape` or to the launch, the folder in `TORCHINDUCTOR_CACHE_DIR` has to be cleared, and the tests use a fresh one each time.
+
 The gradients come from the native `_backward`, attached with `register_autograd`. A second reverse derivative is refused as it is for `pool`.
 
 ## How it is selected
 
 Triton is not a dependency of the companion. On Windows the version used with `torch==2.9.1+cu128` is `triton-windows==3.5.1.post24`.
 
-1. `from ragged_pool_cuda.triton_forward import ragged_pool_triton` gives the function that `torch.compile` can trace into. Its inputs must be on the current CUDA device. An eager call refuses a logical negative view as `pool` does.
+1. `from ragged_pool_cuda.triton_forward import ragged_pool_triton` gives the function that `torch.compile` can trace into. Its inputs must be on the current CUDA device.
 2. `RAGGED_POOL_CUDA_FORWARD=triton`, set before the library loads, makes the public `pool` run this kernel. `pool` itself stays one opaque operation in a captured graph.

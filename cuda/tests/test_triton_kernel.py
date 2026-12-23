@@ -12,6 +12,7 @@ import sys
 import pytest
 import torch
 from torch._inductor.codecache import output_code_log
+from torch._library.triton import get_triton_kernels_for_op
 from torch._subclasses.fake_tensor import FakeTensorMode
 
 from ragged_pool_cuda import ragged_pool
@@ -34,6 +35,13 @@ def declared_environment():
     assert str(torch.__version__) == "2.9.1+cu128", "Use the declared isolated CUDA environment"
     assert torch.cuda.is_available(), "An unavailable CUDA prerequisite is not a skipped pass"
     torch.cuda.set_device(0)
+
+
+@pytest.fixture(autouse=True)
+def fresh_compile_cache(tmp_path, monkeypatch):
+    """No test may run a graph that an earlier run compiled from an older kernel."""
+    monkeypatch.setenv("TORCHINDUCTOR_CACHE_DIR", str(tmp_path / "inductor"))
+    torch._dynamo.reset()
 
 
 def tolerance(dtype, endpoints=False):
@@ -203,8 +211,9 @@ def refusals():
 @pytest.mark.parametrize("name", CONTENT_REFUSALS + METADATA_REFUSALS)
 def test_every_refusal_of_the_contract_reaches_python_and_the_next_call_works(name):
     arguments, message = refusals()[name]
-    with pytest.raises(RuntimeError, match=message):
-        ragged_pool_triton(*arguments)
+    for pool in (ragged_pool_triton, torch.ops.ragged_pool_cuda.pool_triton.default):
+        with pytest.raises(RuntimeError, match=message):
+            pool(*arguments)
     values, logits, offsets = batch([3, 0, 2], 4, torch.float32, seed=74500)
     assert_matches_oracle(ragged_pool_triton(values, logits, offsets), values, logits, offsets)
 
@@ -308,7 +317,6 @@ def test_a_compiled_training_step_holds_the_kernel_in_its_output_code(output_cod
         step = training_step
         pool = adaptive_with_backward if name == "adaptive" else ragged_pool_triton
         if name == "compiled":
-            torch._dynamo.reset()
             step = torch.compile(training_step, backend="inductor", fullgraph=True)
         optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
         loss = step(pool, model, features, scores, offsets, target)
@@ -344,15 +352,19 @@ def adaptive_with_backward(values, logits, offsets):
     return AdaptiveRoute.apply(values, logits, offsets)
 
 
-def test_a_compiled_call_keeps_every_refusal():
+@pytest.mark.parametrize("name", CONTENT_REFUSALS + METADATA_REFUSALS)
+def test_a_compiled_call_keeps_every_refusal(name):
     pool = torch.compile(ragged_pool_triton, backend="inductor", fullgraph=True)
     values, logits, offsets = batch([3, 0, 2], 4, torch.float32, seed=74500)
     assert_matches_oracle(pool(values, logits, offsets), values, logits, offsets)
-    for name in CONTENT_REFUSALS:
-        arguments, message = refusals()[name]
-        with pytest.raises(RuntimeError, match=message):
-            pool(*arguments)
+    arguments, message = refusals()[name]
+    with pytest.raises(RuntimeError, match=message):
+        pool(*arguments)
     assert_matches_oracle(pool(values, logits, offsets), values, logits, offsets)
+
+
+def test_torch_finds_the_kernel_whose_source_goes_into_its_compile_cache_key():
+    assert get_triton_kernels_for_op("ragged_pool_cuda::pool_triton") == [triton_forward.ragged_pool_triton_kernel]
 
 
 CHILD = f"""
@@ -383,7 +395,7 @@ def test_environment_switch_selects_the_triton_kernel_for_the_whole_process(sett
     assert completed.stdout.strip().splitlines()[-1] == expected
 
 
-def test_the_public_pool_runs_the_kernel_this_process_selected():
+def test_the_public_pool_matches_float64_math_and_the_triton_kernel_when_it_is_selected():
     values, logits, offsets = batch([3, 0, 40, 1], 9, torch.float64, seed=72600)
     if os.environ.get("RAGGED_POOL_CUDA_FORWARD") == "triton":
         assert same_bytes(ragged_pool(values, logits, offsets), ragged_pool_triton(values, logits, offsets))
