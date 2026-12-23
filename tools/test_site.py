@@ -62,16 +62,24 @@ class StaticPageTests(unittest.TestCase):
                       f"and {total - held} missed.", text)
         medians = {case["name"]: {route: case["step"][route]["summary"]["median_us"] for route in "PC"}
                    for case in record["cases"]}
+        calls = {route: [case["complete_call"][route]["summary"]["median_us"] for case in record["cases"]]
+                 for route in "OP"}
+        self.assertIn(f"from {min(calls['P']):.0f} to {max(calls['P']):.0f} microseconds", text)
+        self.assertIn(f"reached {max(calls['O']) / 1000:.1f} milliseconds", text)
         self.assertEqual(len(medians), 14)
         self.assertEqual([name for name, step in medians.items() if step["C"] < step["P"]],
                          ["skewed_full_batch"])
         case = next(case for case in record["cases"] if case["name"] == "skewed_full_batch")
+        self.assertEqual(case["prediction"]["step"]["predicted"], "C < P < O")
+        self.assertTrue(case["prediction"]["step"]["held"])
+        self.assertTrue(record["date"].startswith("2026-12-15"))
         self.assertIn(f"{case['longest_group']} of the {case['N']} items", text)
         self.assertIn(f"{case['step']['C']['summary']['median_us'] / 1000:.2f} milliseconds "
                       f"against {case['step']['P']['summary']['median_us'] / 1000:.2f}", text)
-        for limit in ("fourteen", "one RTX 4090", "one Windows machine", "no general speed claim"):
-            with self.subTest(limit=limit):
-                self.assertIn(limit, text)
+        for statement in ("December 15, 2026", "fourteen", "as predicted", "other thirteen",
+                          "one RTX 4090", "one Windows machine", "no general speed claim"):
+            with self.subTest(statement=statement):
+                self.assertIn(statement, text)
         self.assertIn(f"/{STUDY}/cuda/COMPLETE_CALL.md", section)
 
     def test_missing_image_alternative_is_refused(self):
