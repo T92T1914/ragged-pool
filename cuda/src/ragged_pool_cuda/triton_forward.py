@@ -87,9 +87,12 @@ def ragged_pool_triton(values, logits, offsets):
 
     The inputs, bounds and refusals are those of ragged_pool, and the inputs must be
     on the current CUDA device, where Triton launches. torch.compile traces into the
-    kernel. Each new D, dtype pair compiles once, on its first call.
+    kernel. A new D or dtype compiles the kernel on its first call.
     """
-    if isinstance(values, torch.Tensor) and values.device.type == "cuda" and values.device.index is not None:
-        torch._check(values.device.index == torch.cuda.current_device(),
-                     lambda: "ragged_pool_triton needs its inputs on the current CUDA device")
+    if values.device.type == "cuda" and values.device.index != torch.cuda.current_device():
+        raise RuntimeError("ragged_pool_triton needs its inputs on the current CUDA device")
+    # The dispatcher resolves a negative view before the operation could refuse it, so the
+    # originals are checked here. The pinned Dynamo cannot trace is_neg, as in padded.py.
+    if not torch.compiler.is_compiling() and (values.is_neg() or logits.is_neg() or offsets.is_neg()):
+        raise RuntimeError("logical negative primal views are not supported")
     return torch.ops.ragged_pool_cuda.pool_triton.default(values, logits, offsets)
