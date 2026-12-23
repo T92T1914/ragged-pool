@@ -36,7 +36,7 @@ Maximum, exponentials, sums and the division are in `double`, as in the other ke
 2. Triton fuses a multiplication and the addition after it into one rounding by default. The companion builds its CUDA kernels with `--fmad=false`, which keeps two.
 3. Each column total is divided by the denominator once. The adaptive kernel divides every weight first.
 
-The order in the first point also depends on the address of the values. When the pointer is aligned to 16 bytes and `D` is even, Triton gives each thread two neighbouring `double` values, which changes how the rows of a block are split among the warps. With an odd `D` or an unaligned pointer a thread holds one value. The same `double` inputs can therefore give other last bits when they start at an unaligned address, as a slice of a larger tensor can. The adaptive kernel adds in one order whatever the address is.
+The order in the first point also depends on the address of the values. When the pointer is aligned to 16 bytes and `D` is even, Triton gives each thread two neighbouring `double` values, which changes how the rows of a block are split among the warps. With an odd `D` or an unaligned pointer the values of a thread are not neighbours. The same `double` inputs can therefore give a result with other last bits when the values start at an unaligned address, as a view into a flat buffer can. A slice of whole rows of an aligned tensor keeps the order. The adaptive kernel adds in one order whatever the address is.
 
 ## Admission and registration
 
@@ -54,3 +54,16 @@ Triton is not a dependency of the companion. On Windows the version used with `t
 
 1. `from ragged_pool_cuda.triton_forward import ragged_pool_triton` gives the function that `torch.compile` can trace into. Its inputs must be on the current CUDA device.
 2. `RAGGED_POOL_CUDA_FORWARD=triton`, set before the library loads, makes the public `pool` run this kernel. `pool` itself stays one opaque operation in a captured graph.
+
+## What ran on the card
+
+On December 23, 2026 the companion's test suite ran twice at 1570f19 on one RTX 4090, from a wheel built with nvcc 12.8.93 and installed with `torch==2.9.1+cu128` and `triton-windows==3.5.1.post24`. With no `RAGGED_POOL_CUDA_` variable set, 1472 tests passed and 4 were skipped. With `RAGGED_POOL_CUDA_FORWARD=triton` and the two tests below left out, 1343 passed and 4 were skipped.
+
+1. float32. Every output that a test compared had the same bytes as the adaptive kernel's: the fourteen shapes of the forward study, 24 generated batches and the five widths at an unaligned address.
+2. float64. Every output agreed with math on the CPU within the documented tolerance.
+3. `torch.library.opcheck` passed with its default tests.
+4. One training step under `torch.compile(backend="inductor", fullgraph=True)` matched an eager step with the adaptive kernel within the tolerance of the test, a relative 2e-4. The code Inductor wrote for it calls `_admitted_output`, launches `ragged_pool_triton_kernel` into the tensor it returned, and calls the native `_backward` in the backward graph.
+
+Two tests of `test_forward_kernel.py` fail when the public `pool` runs this kernel, because they ask for the adaptive kernel's own `double` bytes. `test_public_pool_matches_the_kernel_this_process_selected` fails, and so do 24 of the 128 widths of `test_public_pool_takes_the_path_the_width_rule_names`, all widths from 1 to 16 and the even ones from 18 to 32. That was counted in a full run at fc3d4be. The even widths fail because of the pairs described under Arithmetic, and the odd ones up to 15 because the adaptive kernel gives a short group to one warp. The inputs of the second test hold 1000 and -1000 in one column so that the order of the additions shows, and there one kernel returns 0 and the other at most 1e-16.
+
+Implementation and verification use AI coding assistance, consistent with [NOTICE](NOTICE).
