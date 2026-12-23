@@ -18,7 +18,7 @@ from ._registration import _backward, _setup_context
 __all__ = ["ragged_pool_triton"]
 
 WARPS = 8  # 256 threads per group, as in the adaptive kernel
-SCAN_ITEMS = 256  # logits one step of the maximum loop reads
+SCAN_ITEMS = 256  # logits one step of either outer loop reads, one per thread
 
 
 @triton.jit
@@ -41,23 +41,30 @@ def ragged_pool_triton_kernel(values_ptr, logits_ptr, offsets_ptr, output_ptr,
         total = tl.zeros((COLUMNS,), dtype=tl.float64)
         row = tl.arange(0, ITEMS)
         column = tl.arange(0, COLUMNS)
-        for base in range(start, stop, ITEMS):
-            item = base + row
+        for base in range(start, stop, SCAN):
+            item = base + scan
             owned = item < stop
             logit = tl.load(logits_ptr + item, mask=owned, other=0.0).to(tl.float64)
             weight = tl.where(owned, tl.exp(logit - maximum), 0.0)
-            entry = tl.load(values_ptr + item[:, None] * D + column[None, :],
-                            mask=owned[:, None] & (column[None, :] < D), other=0.0).to(tl.float64)
             denominator += tl.sum(weight, axis=0)
-            total += tl.sum(weight[:, None] * entry, axis=0)
+            for first in range(0, tl.minimum(stop - base, SCAN), ITEMS):
+                place = first + row
+                # The gather hands the weights over in shared memory. Without it Triton computes
+                # the exponentials again in every lane that needs them, once for each column.
+                shared = tl.gather(weight, place, axis=0)
+                pooled = base + place
+                entry = tl.load(values_ptr + pooled[:, None] * D + column[None, :],
+                                mask=(pooled < stop)[:, None] & (column[None, :] < D), other=0.0).to(tl.float64)
+                total += tl.sum(shared[:, None] * entry, axis=0)
         tl.store(output_ptr + group * D + column, total / denominator, mask=column < D)
 
 
 def block_shape(width):
-    """The columns and items one step of the pooling loop holds for rows of this width.
+    """The columns and items one step of the inner pooling loop holds for rows of this width.
 
     Columns are the smallest power of two covering D, because Triton blocks need
-    one. Items keep a step at 2048 entries, 8 per thread, inside [16, 256].
+    one. Items keep a step at 2048 entries, 8 per thread, inside [16, 256], so
+    they always divide the SCAN_ITEMS weights a step picks from.
     """
     columns = 1
     while columns < width:
