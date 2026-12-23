@@ -1,4 +1,5 @@
 """Bounded CUDA pooling with explicit first-order reverse autograd."""
+import os
 from pathlib import Path
 
 import torch
@@ -12,6 +13,9 @@ torch.ops.load_library(str(_libraries[0]))
 from . import _registration  # noqa: E402,F401
 from .reference import ragged_pool_reference  # noqa: E402
 from .padded import ragged_pool_padded, ragged_pool_padded_reference  # noqa: E402
+
+if os.environ.get("RAGGED_POOL_CUDA_FORWARD") == "triton":
+    from . import triton_forward  # noqa: E402,F401  registers the operation the native pool calls
 
 __version__ = "0.1.0"
 __all__ = ["ragged_pool", "ragged_pool_reference", "ragged_pool_padded", "ragged_pool_padded_reference"]
