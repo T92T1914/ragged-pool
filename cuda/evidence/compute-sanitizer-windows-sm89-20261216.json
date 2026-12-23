@@ -1,0 +1,52 @@
+{
+  "work": "295a60d-20261215-033938",
+  "wheel": "WHEEL ragged_pool_cuda-0.1.0-cp311-cp311-win_amd64.whl SHA256 12CD8EABC1DBB63704E646A58C8B70DDE4B24744A3DB2CCDF2DAD91B21B806DF",
+  "tests": [
+    "tests\\test_admission.py",
+    "tests\\test_backward_kernel.py",
+    "tests\\test_study_operations.py",
+    "tests\\test_forward_kernel.py"
+  ],
+  "interface_before": "key absent",
+  "interface_after": "key absent",
+  "tools": [
+    {
+      "tool": "memcheck",
+      "passed": false,
+      "exit_code": 1,
+      "timed_out": false,
+      "seconds": 303.5,
+      "sanitizer_summaries": [
+        "========= ERROR SUMMARY: 0 errors"
+      ],
+      "pytest_summary": "3 failed, 504 passed in 300.91s (0:05:00)",
+      "log_sha256": "88F963018EC3F316DDE09060DE3B6F20522369DC6CD931B2664875B791F243EE"
+    },
+    {
+      "tool": "racecheck",
+      "passed": false,
+      "exit_code": 1,
+      "timed_out": false,
+      "seconds": 606.0,
+      "sanitizer_summaries": [
+        "========= RACECHECK SUMMARY: 0 hazards displayed (0 errors, 0 warnings)"
+      ],
+      "pytest_summary": "3 failed, 504 passed in 603.54s (0:10:03)",
+      "log_sha256": "88503863BF0B5C9C6DA48CCA5125E18C1A4E5CE04C79FEA4126A8D944C0A4B57"
+    },
+    {
+      "tool": "synccheck",
+      "passed": false,
+      "exit_code": 1,
+      "timed_out": true,
+      "seconds": 2400.2,
+      "sanitizer_summaries": [],
+      "pytest_summary": "3 failed, 504 passed in 255.80s (0:04:15)",
+      "log_sha256": "1F7AEB59E018382518A60D9F5EA6538786A101CAE38455D79717089CFE2777D2"
+    }
+  ],
+  "probe": {
+    "skipped": true
+  },
+  "exit_code": 2
+}
