@@ -36,6 +36,8 @@ Maximum, exponentials, sums and the division are in `double`, as in the other ke
 2. Triton fuses a multiplication and the addition after it into one rounding by default. The companion builds its CUDA kernels with `--fmad=false`, which keeps two.
 3. Each column total is divided by the denominator once. The adaptive kernel divides every weight first.
 
+The order in the first point also depends on the address of the values. When the pointer is aligned to 16 bytes and `D` is even, Triton gives each thread two neighbouring `double` values, which changes how the rows of a block are split among the warps. With an odd `D` or an unaligned pointer a thread holds one value. The same `double` inputs can therefore give other last bits when they start at an unaligned address, as a slice of a larger tensor can. The adaptive kernel adds in one order whatever the address is.
+
 ## Admission and registration
 
 `ragged_pool_cuda::pool_triton` is registered with `torch.library.triton_op`, and it launches the kernel through `torch.library.wrap_triton`. Before the launch it calls the native operation `_admitted_output`, which runs the same metadata and content checks as `pool` and returns the zero filled output. The kernel writes into that tensor, so in a traced graph the launch depends on the admission.

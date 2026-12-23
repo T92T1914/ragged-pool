@@ -192,6 +192,42 @@ def test_repeated_launches_give_identical_bytes(name):
     assert all(same_bytes(first, ragged_pool_triton(values, logits, offsets)) for _ in range(3))
 
 
+def one_element_later(tensor):
+    """The same numbers in a contiguous tensor that starts one element past an aligned address."""
+    moved = tensor.new_empty(tensor.numel() + 1)[1:].view(tensor.shape)
+    moved.copy_(tensor)
+    assert moved.is_contiguous() and moved.data_ptr() % 16 == tensor.element_size()
+    return moved
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("width", (1, 7, 8, 32, 128))
+def test_inputs_at_an_unaligned_address_match_float64_math_and_the_adaptive_kernel(dtype, width):
+    # Triton compiles another version of the kernel for these pointers.
+    values, logits, offsets = batch([1, 0, 40, 257, 16], width, dtype, seed=74450 + width)
+    actual = ragged_pool_triton(one_element_later(values), one_element_later(logits), offsets)
+    assert_matches_oracle(actual, values, logits, offsets)
+    expected = adaptive(values, logits, offsets)
+    if dtype == torch.float32:
+        assert same_bytes(actual, expected)
+    else:
+        torch.testing.assert_close(actual, expected, **tolerance(dtype))
+
+
+def test_the_address_of_the_values_can_decide_the_order_of_the_additions():
+    # Nine equal weights, and one column that holds 1000, then 2**-50, then -1000 at item 8.
+    # At an aligned address a warp holds two neighbouring rows, so 2**-50 meets 1000 first and
+    # rounds away. One element later a warp holds rows 0 and 8, which cancel first.
+    values = torch.zeros(9, 32, dtype=torch.float64, device="cuda")
+    values[0, 0], values[1, 0], values[8, 0] = 1000.0, 2.0 ** -50, -1000.0
+    logits = torch.zeros(9, dtype=torch.float64, device="cuda")
+    offsets = torch.tensor([0, 9], device="cuda")
+    aligned = ragged_pool_triton(values, logits, offsets)
+    moved = ragged_pool_triton(one_element_later(values), logits, offsets)
+    assert aligned[0, 0].item() == 0.0 and 0.0 < moved[0, 0].item() < 2.0 ** -50
+    assert same_bytes(aligned[:, 1:], moved[:, 1:])
+
+
 OFFSETS, CONTENTS = "offsets must start at zero", "values/logits must be finite"
 CONTENT_REFUSALS = ("bad start", "decreasing", "past the end", "nan value", "infinite logit", "outside the bound")
 METADATA_REFUSALS = ("int32 offsets", "half values", "not contiguous", "negative view", "cpu")
