@@ -147,11 +147,22 @@ parallel admission check and a parallel backward kernel, now the companion's
 defaults, with every prediction committed before it was timed on that card and
 no general speed claim. The complete call study held 66 of its 73 predictions.
 In its forward plus backward step the eager PyTorch composition finished first,
-as predicted, on one of the fourteen shapes, Skewed full batch. No Compute
-Sanitizer run covers the admission check or the backward kernel yet. The
+as predicted, on one of the fourteen shapes, Skewed full batch. The
 coinstallation and cross device resume guides retain the exact 0.1.0 wheel pair
 and link immutable historical source recipes. The 0.2.0 CPU release does not
 qualify a replacement pair or expand the CPU wheel's contract.
+
+Compute Sanitizer ran twice on the companion's build of 295a60d, which has
+those defaults. On December 16, 2026 it reported 0 `memcheck` errors and 0
+`racecheck` hazards, and on December 20 it reported 0 `synccheck` errors. Three
+of the 507 tests failed under every tool in the first run, because the PyTorch
+profiler they read could not start its CUDA tracing beside a sanitizer tool.
+The second run left those three out and passed the other 504.
+[Compute Sanitizer](cuda/COMPLETE_CALL.md#compute-sanitizer) in the complete
+call note names the tests and the limits. Both records,
+`env/sanitizer-run/20261216-051127/summary.json` and
+`env/sanitizer-run/20261220-062257/summary.json`, are local and not part
+of this repository.
 
 ## What the checks mean
 
