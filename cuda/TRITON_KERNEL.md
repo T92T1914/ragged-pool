@@ -1,6 +1,6 @@
 # The forward kernel written in Triton
 
-This note describes a third forward kernel for the companion, written in Triton and registered so that `torch.compile` traces into it. The two kernels in [csrc/pool.cu](csrc/pool.cu) stay, and the adaptive one from [FORWARD_KERNEL.md](FORWARD_KERNEL.md) stays the default. Nothing here has been timed, and this note makes no speed claim.
+This note describes a third forward kernel for the companion, written in Triton and registered so that `torch.compile` traces into it. The two kernels in [csrc/pool.cu](csrc/pool.cu) stay, and the adaptive one from [FORWARD_KERNEL.md](FORWARD_KERNEL.md) stays the default. Nothing here has been timed, this note makes no speed claim, and no Compute Sanitizer run covers the kernel.
 
 ## The mapping
 

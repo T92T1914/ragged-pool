@@ -96,9 +96,10 @@ def _refuse_negative_view(values, logits, offsets):
 
 # The dispatcher would resolve a negative view before the operation could refuse it, so the
 # refusal sits at the Negative key, where the native operations have theirs. A compiled call
-# reaches it too. The registration lasts as long as this object.
+# reaches it too. The registration lasts as long as this object, and the override lets a second
+# import of the module replace the first one's.
 _negative_views = torch.library.Library("ragged_pool_cuda", "IMPL", "Negative")
-_negative_views.impl("pool_triton", _refuse_negative_view)
+_negative_views.impl("pool_triton", _refuse_negative_view, allow_override=True)
 
 
 def ragged_pool_triton(values, logits, offsets):

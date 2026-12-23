@@ -37,6 +37,15 @@ def declared_environment():
     torch.cuda.set_device(0)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def one_triton_cache(tmp_path_factory):
+    """Without a folder of its own, Inductor would leave one test's temporary folder set for all later ones."""
+    with pytest.MonkeyPatch.context() as patch:
+        if "TRITON_CACHE_DIR" not in os.environ:
+            patch.setenv("TRITON_CACHE_DIR", str(tmp_path_factory.mktemp("triton")))
+        yield
+
+
 @pytest.fixture(autouse=True)
 def fresh_compile_cache(tmp_path, monkeypatch):
     """No test may run a graph that an earlier run compiled from an older kernel."""
@@ -365,6 +374,30 @@ def test_a_compiled_call_keeps_every_refusal(name):
 
 def test_torch_finds_the_kernel_whose_source_goes_into_its_compile_cache_key():
     assert get_triton_kernels_for_op("ragged_pool_cuda::pool_triton") == [triton_forward.ragged_pool_triton_kernel]
+
+
+IMPORTED_TWICE = """
+import sys, torch, ragged_pool_cuda
+from ragged_pool_cuda import triton_forward
+del sys.modules["ragged_pool_cuda.triton_forward"], ragged_pool_cuda.triton_forward
+from ragged_pool_cuda.triton_forward import ragged_pool_triton
+values = torch.ones(3, 2, dtype=torch.float64).cuda()
+logits = torch.zeros(3, dtype=torch.float64).cuda()
+offsets = torch.tensor([0, 3], dtype=torch.int64).cuda()
+print(ragged_pool_triton(values, logits, offsets).tolist())
+try:
+    ragged_pool_triton(torch._neg_view(values), logits, offsets)
+except RuntimeError as error:
+    print(error)
+"""
+
+
+def test_a_second_import_keeps_the_kernel_and_the_negative_refusal():
+    completed = subprocess.run([sys.executable, "-I", "-c", IMPORTED_TWICE], capture_output=True, text=True,
+                               timeout=300, check=False)
+    assert completed.returncode == 0, completed.stderr
+    pooled, refusal = completed.stdout.strip().splitlines()[-2:]
+    assert pooled == "[[1.0, 1.0]]" and "negative" in refusal
 
 
 CHILD = f"""
