@@ -384,7 +384,27 @@ All four held. Two launches of `B1` on the same inputs gave identical bytes on e
 | Skewed full batch | 78038.55 | 395.05 | yes | 228463.25 | 1989.30 | yes |
 | Widest singletons | 717.00 | 47.40 | yes | 2614.55 | 268.00 | yes |
 
-Medians in microseconds, judged in twentieths. By the reading of my Decided 52 the new route passes all 28 rows. It passes 26 of them by the exact reading as well. The two it does not pass exactly are the step on Empty batch, 187.80 against 184.85 microseconds, and the forward call on Empty groups, a tie at 43.95, both on shapes of equal work, where the decided reading allows 10 percent. The suite passed with no variable and with all three variables together at the same revision. Finish line 6 therefore holds, and from the commit after this record an unset `RAGGED_POOL_CUDA_ADMISSION` selects `parallel` and an unset `RAGGED_POOL_CUDA_FORWARD` or `RAGGED_POOL_CUDA_BACKWARD` selects `adaptive`. `serial` and `existing` still select the old paths, which stay in the code and in the suite. JVP and double backward keep one thread per group, and their tangent check follows `RAGGED_POOL_CUDA_ADMISSION`. No Compute Sanitizer run covers the parallel check or the adaptive backward yet. The adaptive forward kernel had two runs in November, which [FORWARD_KERNEL.md](FORWARD_KERNEL.md#compute-sanitizer) records, but none since its rule for narrow rows changed which path it takes.
+Medians in microseconds, judged in twentieths. By the reading of my Decided 52 the new route passes all 28 rows. It passes 26 of them by the exact reading as well. The two it does not pass exactly are the step on Empty batch, 187.80 against 184.85 microseconds, and the forward call on Empty groups, a tie at 43.95, both on shapes of equal work, where the decided reading allows 10 percent. The suite passed with no variable and with all three variables together at the same revision. Finish line 6 therefore holds, and from the commit after this record an unset `RAGGED_POOL_CUDA_ADMISSION` selects `parallel` and an unset `RAGGED_POOL_CUDA_FORWARD` or `RAGGED_POOL_CUDA_BACKWARD` selects `adaptive`. `serial` and `existing` still select the old paths, which stay in the code and in the suite. JVP and double backward keep one thread per group, and their tangent check follows `RAGGED_POOL_CUDA_ADMISSION`. When the default was decided, no Compute Sanitizer run had covered the parallel check, the adaptive backward or the adaptive forward's rule for narrow rows. Two runs have covered all three since, and [Compute Sanitizer](#compute-sanitizer) below reports them.
+
+### Compute Sanitizer
+
+Compute Sanitizer 2025.1.0 ran on December 16 and December 20, 2026 against the installed build of 295a60d, the commit that made the new route the default. `cuda/csrc`, `cuda/src` and `cuda/tests` at c62b76b, the revision this section was written on, are the same as in that build. Both runs used `test_admission.py`, `test_backward_kernel.py`, `test_study_operations.py` and `test_forward_kernel.py`, 507 tests together, with `--target-processes all`. None of the three variables was set for the test process, so its public calls took the parallel check and the adaptive kernels.
+
+| Run | Tool | Reported | Tests |
+| --- | --- | --- | --- |
+| December 16 | `memcheck` | 0 errors | 504 passed, 3 failed |
+| December 16 | `racecheck` | 0 hazards, 0 errors, 0 warnings | 504 passed, 3 failed |
+| December 20 | `synccheck` | 0 errors | 504 passed, 3 left out |
+
+The same three tests failed under every tool on December 16:
+
+1. `test_environment_switch_selects_the_public_admission_for_the_whole_process`
+2. `test_environment_switch_selects_the_public_backward_for_the_whole_process`
+3. `test_timelines_write_one_clean_new_trace_per_route`
+
+All three read kernel launches from the PyTorch profiler, which could not start its CUDA tracing while a sanitizer tool was attached. The output of the third test holds the error, `CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED`, and the first two counted no launch of either kernel. The three pass without a tool in all five suite runs of this build, as the local log `cuda-check-295a60d-20261215-033938.log` shows. The December 20 run used `synccheck` alone, left the three out with `--deselect` and passed the other 504.
+
+These counts cover the launches the 504 tests make on one card. The choice of check and backward by environment variable in a fresh process, and the trace export, rest on the suite without a tool. The other test files of the companion were not part of either run. Both records are local and not part of this repository: `env/sanitizer-run/20261216-051127/summary.json` and `env/sanitizer-run/20261220-062257/summary.json`, each beside the output of its tools.
 
 ### What this shows
 
