@@ -1,8 +1,9 @@
 """Negative admission checks for the static page, with no native/PyTorch import."""
 import importlib.util
+import json
 import unittest
 
-from build_site import FILES, FIGURE, ROOT, build_record, validate_page, validate_sources
+from build_site import FILES, FIGURE, ROOT, STUDY, build_record, validate_page, validate_sources
 
 
 class StaticPageTests(unittest.TestCase):
@@ -49,6 +50,29 @@ class StaticPageTests(unittest.TestCase):
         for note in ("system font fallbacks", "painted inter glyphs", "analytics"):
             with self.subTest(kept=note):
                 self.assertIn(note, readme)
+
+    def test_study_section_matches_its_record(self):
+        record = json.loads((ROOT / "cuda/evidence/complete-call-study-windows-sm89-20261215.json")
+                            .read_text(encoding="utf-8"))
+        self.assertIn('<section id="cuda-study"', self.page)
+        section = self.page.split('<section id="cuda-study"')[1].split("</section>")[0]
+        text = " ".join(section.split())
+        held, total = record["predictions_held"], record["predictions_total"]
+        self.assertIn(f"Of {total} predictions committed before the run, {held} held "
+                      f"and {total - held} missed.", text)
+        medians = {case["name"]: {route: case["step"][route]["summary"]["median_us"] for route in "PC"}
+                   for case in record["cases"]}
+        self.assertEqual(len(medians), 14)
+        self.assertEqual([name for name, step in medians.items() if step["C"] < step["P"]],
+                         ["skewed_full_batch"])
+        case = next(case for case in record["cases"] if case["name"] == "skewed_full_batch")
+        self.assertIn(f"{case['longest_group']} of the {case['N']} items", text)
+        self.assertIn(f"{case['step']['C']['summary']['median_us'] / 1000:.2f} milliseconds "
+                      f"against {case['step']['P']['summary']['median_us'] / 1000:.2f}", text)
+        for limit in ("fourteen", "one RTX 4090", "one Windows machine", "no general speed claim"):
+            with self.subTest(limit=limit):
+                self.assertIn(limit, text)
+        self.assertIn(f"/{STUDY}/cuda/COMPLETE_CALL.md", section)
 
     def test_missing_image_alternative_is_refused(self):
         changed = self.page.replace('alt="Conceptual CPU example:', 'data-description="Conceptual CPU example:')
