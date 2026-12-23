@@ -23,8 +23,11 @@ numerical, device, gradient, performance or installed consumer qualification.
 The family roles reuse the reviewed
 [theme revision](https://github.com/T92T1914/clair-obscur-themes/blob/7a57fe750ff50205a17e1d342106a0d3f2777159/tokens.json).
 Local six face Inter has system font fallbacks. No font binary or remote font
-download is distributed. Original diagram bytes and their generator remain in
-docs. Dark diagrams are intentional even when a visitor chooses a Clair page.
+download is distributed. The diagrams are PNG files with painted Inter glyphs,
+so their text looks the same on a computer without Inter. The page loads no
+analytics and trains nothing in the browser. Original diagram bytes and their
+generator remain in docs. Dark diagrams are intentional even when a visitor
+chooses a Clair page.
 
 The normal Project explainer workflow validates and uploads only this static
 payload. Deployment requires GitHub Pages to be configured for GitHub Actions in
