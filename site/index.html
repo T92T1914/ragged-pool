@@ -99,6 +99,26 @@ output  ≈ [[0.5, 3], [0, 0]]</code></pre>
       </div>
     </section>
 
+    <section id="cuda-study" class="panel" aria-labelledby="study-title">
+      <p class="eyebrow">The optional CUDA companion</p>
+      <h2 id="study-title">What a complete call costs on one graphics card</h2>
+      <p>A separate CUDA package does the same pooling on an NVIDIA graphics card. On December 15, 2026 three routes
+        were timed on fourteen input shapes: the package's old route, which checks the inputs on one thread, its new
+        route, with a parallel check and parallel kernels, and ordinary PyTorch operations. The card was one RTX 4090
+        in one Windows machine that was also running an ordinary desktop.</p>
+      <p>A complete call includes the check of the inputs and the launch from Python as well as the kernel.
+        The new route's forward call had medians from 31 to 395 microseconds across the shapes. The old route's
+        reached 97.9 milliseconds. The new route became the default of the package after this study.</p>
+      <p>Of 73 predictions committed before the run, 66 held and 7 missed. They cover the order of the routes,
+        the share of a call spent on checking the inputs and the agreement of the numbers.
+        The study gives a reason for each miss or says that it is not explained.</p>
+      <p>Ordinary PyTorch operations finished a forward plus backward step before the new route on one of the
+        fourteen shapes, as predicted. There one group holds 3969 of the 4096 items, and the median step took
+        1.64 milliseconds against 1.99. The new route's median was lower on the other thirteen.
+        These times describe that card and those shapes and are no general speed claim.</p>
+      <a href="https://github.com/T92T1914/ragged-pool/blob/1ca5a9088fc349cff0274ae6b461685c6c1dc846/cuda/COMPLETE_CALL.md">Read the complete call study</a>
+    </section>
+
     <section id="limits" class="panel" aria-labelledby="limits-title">
       <h2 id="limits-title">The bounded CPU contract</h2>
       <p><code>ragged_pool(values, logits, offsets)</code> accepts contiguous CPU float32 or float64 values
