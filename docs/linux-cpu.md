@@ -20,6 +20,7 @@ build_python=/tmp/ragged-build/bin/python
 "$build_python" -I -c 'from setuptools.build_meta import build_sdist; build_sdist("/tmp/ragged-sdist")'
 "$build_python" -I scripts/check_sdist.py --checkout "$PWD" --sdist /tmp/ragged-sdist/ragged_pool-0.2.0.tar.gz --extract /tmp/ragged-source --output /tmp/ragged-sdist.json
 "$build_python" -I tools/test_cuda_sdist.py -v
+"$build_python" -I tools/test_notes.py -v
 cd /tmp
 "$build_python" -m pip --isolated wheel /tmp/ragged-sdist/ragged_pool-0.2.0.tar.gz --no-build-isolation --no-deps --wheel-dir /tmp/ragged-wheels
 ```
@@ -29,6 +30,8 @@ The backend call is the supported PEP 517 `build_sdist` hook in a fresh Python p
 The archive includes the Python and C++ implementation, tests and their helpers, consumers, dependency pins and license/attribution files. The checker compares those bytes with the source, rejects ambiguous paths and previously built binaries, then extracts into a new owned directory. Baseline source packaging omitted test helpers even though it included the `test_*.py` files. Explicit manifest entries fix that practical reproduction gap.
 
 `tools/test_cuda_sdist.py` builds the CUDA companion's source distribution the same way from a copy of `cuda` without `setup.py`, which needs the CUDA build of torch, and fails when any record under `cuda/evidence` is missing from it.
+
+`tools/test_notes.py` reads `cuda/COMPLETE_CALL.md` and `cuda/FORWARD_KERNEL.md` and fails when either one cites a private record or speaks in first person outside its predictions, whose wording stays as it was committed.
 
 ## Installed acceptance
 

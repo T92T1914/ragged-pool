@@ -1,0 +1,85 @@
+"""Check that the CUDA study notes can be read without records that only their author holds.
+
+The text of a prediction is left out of the first person check, because a prediction
+keeps the wording it was committed with before the run that judged it.
+"""
+from pathlib import Path
+import re
+import unittest
+
+
+CUDA = Path(__file__).resolve().parents[1] / "cuda"
+PRIVATE_RECORD = re.compile(r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b", re.IGNORECASE)
+FIRST_PERSON = re.compile(r"\b(?:I|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Oo]ur|[Oo]urs)\b")
+
+# Each pair is the heading a run of predictions starts at and the heading it ends before.
+PREDICTIONS = {
+    "COMPLETE_CALL.md": (
+        ("## Predictions", "### The default"),
+        ("### Where I expect a miss to come from", "## Limits"),
+    ),
+    "FORWARD_KERNEL.md": (
+        ("## Predictions", "## Limits"),
+        ("### Predictions for the switch", "### Limits of the switch"),
+        ("### Predictions for the narrow rule", "### Limits of the narrow rule"),
+    ),
+}
+# Predictions that stand in a sentence outside those sections.
+PREDICTED_SENTENCES = {
+    "COMPLETE_CALL.md": (),
+    "FORWARD_KERNEL.md": (
+        "My estimate is that the two paths stay within 10 percent of each other from about 16 to 32 items "
+        "at every width, and up to 64 for narrow rows, so the exact switch should cost little.",
+        "After the cast to float32 I expect nearly every output to match the existing kernel exactly and "
+        "the rest to differ by one unit in the last place.",
+        "In float64 I expect differences of a few units in the last place for short groups, growing with "
+        "the length of the group because the existing thread's rounding error grows along its long serial sum.",
+        "The single thread admission scan stays as it is, and I expect the study to show it as the largest "
+        "cost of a complete call on most shapes.",
+    ),
+}
+
+
+def without_predictions(text, sections, sentences):
+    """Return `text` with every prediction blanked out and its line numbers kept."""
+    lines = text.split("\n")
+    for start, end in sections:
+        first = lines.index(start)
+        last = lines.index(end, first)
+        lines[first:last] = [""] * (last - first)
+    text = "\n".join(lines)
+    for sentence in sentences:
+        if text.count(sentence) != 1:
+            raise ValueError("expected this prediction once: " + sentence)
+        text = text.replace(sentence, "")
+    return text
+
+
+def found(pattern, text):
+    return [f"line {number}: {match.group()}" for number, line in enumerate(text.split("\n"), 1)
+            for match in pattern.finditer(line)]
+
+
+class StudyNoteTests(unittest.TestCase):
+    def test_notes_cite_no_private_record(self):
+        for name in PREDICTIONS:
+            with self.subTest(note=name):
+                text = (CUDA / name).read_text(encoding="utf-8")
+                self.assertEqual(found(PRIVATE_RECORD, text), [])
+
+    def test_notes_keep_first_person_to_their_predictions(self):
+        for name, sections in PREDICTIONS.items():
+            with self.subTest(note=name):
+                text = (CUDA / name).read_text(encoding="utf-8")
+                rest = without_predictions(text, sections, PREDICTED_SENTENCES[name])
+                self.assertEqual(found(FIRST_PERSON, rest), [])
+
+    def test_a_private_record_and_first_person_are_reported(self):
+        text = "## A\nUnder my Decided 43 it ran.\n## Predictions\nI expect a tie.\n## Limits\nNone.\n"
+        rest = without_predictions(text, (("## Predictions", "## Limits"),), ())
+        self.assertEqual(found(PRIVATE_RECORD, text), ["line 2: Decided 43"])
+        self.assertEqual(found(FIRST_PERSON, rest), ["line 2: my"])
+
+
+if __name__ == "__main__":
+    unittest.main()
