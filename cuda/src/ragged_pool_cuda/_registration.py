@@ -10,6 +10,12 @@ def _fake_pool(values, logits, offsets):
     return values.new_empty((offsets.shape[0] - 1, values.shape[1]))
 
 
+@torch.library.register_fake("ragged_pool_cuda::_admitted_output")
+def _fake_admitted_output(values, logits, offsets):
+    check_metadata(values, logits, offsets)
+    return values.new_zeros((offsets.shape[0] - 1, values.shape[1]))
+
+
 @torch.library.register_fake("ragged_pool_cuda::_backward")
 def _fake_backward(grad_output, values, logits, offsets):
     check_metadata(values, logits, offsets)

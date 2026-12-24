@@ -1,5 +1,6 @@
 #include <Python.h>
 #include <ATen/ATen.h>
+#include <ATen/core/dispatch/Dispatcher.h>
 #include <torch/library.h>
 #include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAException.h>
@@ -744,6 +745,9 @@ __global__ void pool_double_backward(
 
 constexpr int64_t kExistingForward = 0;
 constexpr int64_t kAdaptiveForward = 1;
+// A public choice only. The Triton kernel is launched from Python, so
+// launch_forward and the private study and route operations never see it.
+constexpr int64_t kTritonForward = 2;
 
 // Launch one forward kernel on admitted inputs into an output of zeros.
 void launch_forward(const at::Tensor& values, const at::Tensor& logits,
@@ -779,8 +783,9 @@ const std::string kForwardChoice = [] {
 
 int64_t public_forward_kernel() {
   if (kForwardChoice.empty() || kForwardChoice == "adaptive") return kAdaptiveForward;
+  if (kForwardChoice == "triton") return kTritonForward;
   TORCH_CHECK(kForwardChoice == "existing",
-              "RAGGED_POOL_CUDA_FORWARD must be unset, existing or adaptive");
+              "RAGGED_POOL_CUDA_FORWARD must be unset, existing, adaptive or triton");
   return kExistingForward;
 }
 
@@ -802,9 +807,39 @@ at::Tensor routed_forward(const at::Tensor& values, const at::Tensor& logits,
   return output;
 }
 
+// Admission and the zeros of routed_forward without a launch. The Triton
+// operation calls it first and its kernel fills the result. Returning the
+// output, and not a flag, makes the launch depend on admission in a traced
+// graph, so a compiler can neither drop the check nor move it after the kernel.
+at::Tensor admitted_output_cuda(const at::Tensor& values, const at::Tensor& logits,
+                                const at::Tensor& offsets) {
+  const int64_t admission = public_admission();
+  check_metadata(values, logits, offsets);
+  const c10::cuda::CUDAGuard guard(values.device());
+  const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
+  admit_contents(values, logits, offsets, nullptr, stream, admission);
+  return at::zeros({offsets.numel() - 1, values.size(1)}, values.options());
+}
+
+// pool with RAGGED_POOL_CUDA_FORWARD=triton. triton_forward.py registers the
+// operation when the package loads with that choice. The guard matters here,
+// because Triton launches on the current device.
+at::Tensor triton_forward(const at::Tensor& values, const at::Tensor& logits,
+                          const at::Tensor& offsets) {
+  check_metadata(values, logits, offsets);
+  const auto operation =
+      c10::Dispatcher::singleton().findSchema({"ragged_pool_cuda::pool_triton", ""});
+  TORCH_CHECK(operation.has_value(),
+              "RAGGED_POOL_CUDA_FORWARD=triton needs ragged_pool_cuda.triton_forward to be imported");
+  const c10::cuda::CUDAGuard guard(values.device());
+  return operation->typed<at::Tensor(const at::Tensor&, const at::Tensor&, const at::Tensor&)>()
+      .call(values, logits, offsets);
+}
+
 at::Tensor forward_cuda(const at::Tensor& values, const at::Tensor& logits,
                         const at::Tensor& offsets) {
   const int64_t kernel = public_forward_kernel();
+  if (kernel == kTritonForward) return triton_forward(values, logits, offsets);
   const int64_t admission = public_admission();
   return routed_forward(values, logits, offsets, admission, kernel);
 }
@@ -1150,6 +1185,7 @@ TORCH_LIBRARY(ragged_pool_cuda, library) {
   library.def("_jvp(Tensor values, Tensor logits, Tensor offsets, Tensor dvalues, Tensor dlogits) -> Tensor");
   library.def("_double_backward(Tensor grad_grad_values, Tensor grad_grad_logits, Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor, Tensor)");
   library.def("_forward_study(Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor)");
+  library.def("_admitted_output(Tensor values, Tensor logits, Tensor offsets) -> Tensor");
   library.def("_route_forward(Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> Tensor");
   library.def("_route_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> (Tensor, Tensor)");
   library.def("_admission_study(Tensor values, Tensor logits, Tensor offsets, Tensor? grad_output, int admission, int repeats) -> Tensor");
@@ -1161,6 +1197,7 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
   library.impl("_forward_study", forward_study_cuda);
+  library.impl("_admitted_output", admitted_output_cuda);
   library.impl("_route_forward", route_forward_cuda);
   library.impl("_route_backward", route_backward_cuda);
   library.impl("_admission_study", admission_study_cuda);
@@ -1174,6 +1211,7 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, Negative, library) {
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
   library.impl("_forward_study", forward_study_cuda);
+  library.impl("_admitted_output", admitted_output_cuda);
   library.impl("_route_forward", route_forward_cuda);
   library.impl("_route_backward", route_backward_cuda);
   library.impl("_admission_study", admission_study_cuda);
