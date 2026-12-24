@@ -16,6 +16,7 @@ forward_study.py and complete_call_study.py beside this file, so the fourteen
 shapes get the values and logits of both earlier studies.
 """
 import argparse
+import ctypes
 from hashlib import sha256
 import importlib.metadata
 import importlib.util
@@ -84,6 +85,37 @@ def compiled_composition():
 def routes():
     return {"E": CC.route_forward(CC.PARALLEL, CC.EXISTING), "A": CC.route_forward(CC.PARALLEL, CC.ADAPTIVE),
             "T": triton_forward.ragged_pool_triton, "C": FS.composition, "I": compiled_composition()}
+
+
+class Meter(CC.Nvml):
+    """The load reading of complete_call_study.py with the card's SM clock beside it.
+
+    nvidia-smi reads the clock before and after each shape, when no launch is running. On a
+    card that lowers its clock between launches those two readings do not show the clock a
+    sample ran at. The clock is read before the load, so it is the reading nearest the sample.
+    """
+
+    SM_CLOCK = 1  # NVML_CLOCK_SM of nvmlClockType_t
+
+    def __init__(self):
+        super().__init__()
+        self.library.nvmlDeviceGetClockInfo.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_uint)]
+        self.clock = ctypes.c_uint()
+
+    def read(self):
+        """[utilization percent, MiB in use, SM clock in MHz], or None when NVML refused one of them."""
+        refused = self.library.nvmlDeviceGetClockInfo(self.handle, self.SM_CLOCK, ctypes.byref(self.clock)) != 0
+        load = super().read()
+        return None if refused or load is None else [*load, self.clock.value]
+
+
+def series(samples, readings, extra):
+    """The series of complete_call_study.py with the SM clock in a third list.
+
+    When NVML refuses any of the three readings, all three lists hold -1 at that place.
+    """
+    clocks = [-1 if reading is None else reading[2] for reading in readings]
+    return CC.series(samples, readings, {"sm_clock_mhz": clocks, **extra})
 
 
 class Hold:
@@ -198,7 +230,7 @@ def time_complete(case, plan, references, expected, nvml):
                     loads[name].append(nvml.read())
                 identical[name] &= CC.results_match(case, name, (output,), (references[name],), (expected,), (upstream,))
                 del output
-    return {name: CC.series(samples[name], loads[name], {"last_output_of_each_round_identical_bytes": identical[name]})
+    return {name: series(samples[name], loads[name], {"last_output_of_each_round_identical_bytes": identical[name]})
             for name in ROUTES}
 
 
@@ -220,8 +252,8 @@ def time_kernel(case, plan, references, expected, nvml, hold):
                 blocks[name].append({"span_us": round(span, 3), "sum_of_pairs_us": round(sum(pairs), 3)})
                 identical[name] &= CC.results_match(case, f"{name} kernel", (output,), (references[name],),
                                                     (expected,), (upstream,))
-    result = {name: CC.series(samples[name], loads[name], {
-        "load_note": "one reading after each block of samples", "blocks": blocks[name],
+    result = {name: series(samples[name], loads[name], {
+        "load_note": "one reading of the load and the SM clock after each block of samples", "blocks": blocks[name],
         "output_of_each_block_identical_bytes": identical[name]}) for name in KERNELS}
     if not case["lengths"]:
         for entry in result.values():
@@ -275,9 +307,9 @@ def run(arguments):
     torch.cuda.set_device(device)
     properties = torch.cuda.get_device_properties(device)
     FS.declared_environment(properties)
-    nvml = CC.Nvml()
+    nvml = Meter()
     if nvml.read() is None:
-        raise SystemExit("NVML gave no reading, so the card's load cannot be recorded")
+        raise SystemExit("NVML gave no reading, so the card's load and clock cannot be recorded")
     readings, reading_lines = FS.utilization_readings()
     if max(readings) > arguments.busy_limit:
         raise SystemExit(f"The card is busy: utilization readings {readings} reach above {arguments.busy_limit} percent")
@@ -305,9 +337,10 @@ def run(arguments):
             "utilization_before_start_percent": readings, "busy_limit_percent": arguments.busy_limit,
             "device_before_start": reading_lines, "device_state_fields": FS.DEVICE_STATE,
             "conditions": FS.conditions(arguments.busy_limit),
-            "load_with_each_sample": "NVML after the second clock read of each complete call and after each block of "
-                                     "kernel samples, -1 where NVML refused a reading. NVML's utilization is the "
-                                     "share of its own recent sampling period, not of the sample.",
+            "load_with_each_sample": "NVML after the second time reading of each complete call and after each block of "
+                                     "kernel samples, -1 in all three lists where NVML refused any of them. "
+                                     "NVML's utilization is the share of its own recent sampling period, not of the "
+                                     "sample. The SM clock in MHz is read first, as NVML's current clock.",
         },
         "protocol": {
             "seed": FS.SEED, **plan, "band": FS.BAND, "tolerances": FS.TOLERANCES,

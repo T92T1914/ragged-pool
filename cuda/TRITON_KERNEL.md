@@ -110,14 +110,14 @@ This is the weakest part of the model. The first part has no record behind it, a
 
 ## Study protocol
 
-Everything in this section is fixed before the first timing run. [examples/triton_study.py](examples/triton_study.py) runs it.
+Everything in this section is fixed before the first full timing run, and item 6 names the one change made after a trial run. [examples/triton_study.py](examples/triton_study.py) runs it.
 
 1. The environment, the machine, the seed, the draws, the fourteen shapes and the rule for sharing the machine are those of the study in [COMPLETE_CALL.md](COMPLETE_CALL.md#study-protocol), with Triton added. The record names the Triton version. The script checks that every shape has the data of the two earlier studies.
 2. Routes. `E` is the one thread per group kernel, `A` the adaptive kernel, `T` `ragged_pool_triton`, `C` the eager composition of the forward study with its one `.item()` check, and `I` the same function under `torch.compile` with the Inductor backend. `E`, `A` and `T` use the parallel admission check, and the script stops when `RAGGED_POOL_CUDA_ADMISSION` asks for the other one. `I` is compiled again for every shape with `dynamic=False`, and it keeps the graph break its `.item()` causes.
 3. Correctness comes first. Every route's output is compared with float64 math on the CPU inside the documented tolerance on all fourteen shapes before any timing, and the output of every timed block is checked again. A failed comparison stops the run.
 4. Complete call, all five routes: synchronize, read `time.perf_counter_ns`, one call in inference mode, synchronize, read the clock.
 5. Kernel only, `E`, `A` and `T`: a pair of CUDA events around each launch, behind work that holds the stream until the host has enqueued the whole block. `E` and `A` run inside `_forward_study`, which holds the stream with a spin kernel. `T` is launched from Python, which has no spin kernel, so float64 matrix products hold the stream there. If the hold has ended before the last launch is enqueued, the block runs again behind a longer one.
-6. Repeats. 20 warmups per route and shape, then 5 rounds in a rotated order with 50 samples per route in each, reported as the median with the 5th and 95th percentiles. Every compilation ends before the first sample. The card's load is read with every complete call and with every block of launches.
+6. Repeats. 20 warmups per route and shape, then 5 rounds in a rotated order with 50 samples per route in each, reported as the median with the 5th and 95th percentiles. Every compilation ends before the first sample. The card's load and its SM clock are read right after every complete call and every block of launches. The clock was added to these readings on December 24, 2026. The model assumes 2865 MHz, which the two records it takes its kernel and call times from show before and after every shape. A trial run of the script on December 23, with ten samples per route and shape, whose times are not part of the study, read 270 to 1935 MHz before and after its shapes. Readings that far from a sample do not show the clock it ran at. The predictions did not change.
 7. Output. A new JSON file under `evidence` with its own schema. No existing evidence file changes.
 
 ## Predictions
