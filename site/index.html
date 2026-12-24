@@ -103,8 +103,9 @@ output  ≈ [[0.5, 3], [0, 0]]</code></pre>
       <p class="eyebrow">The optional CUDA companion</p>
       <h2 id="study-title">What a complete call costs on one graphics card</h2>
       <p>A separate CUDA package does the same pooling on an NVIDIA graphics card. On December 15, 2026 three routes
-        were timed on fourteen input shapes: the old kernels of that package, its new parallel kernels and ordinary
-        PyTorch operations. The card was one RTX 4090 in one Windows machine that was also running an ordinary desktop.</p>
+        were timed on fourteen input shapes: the package's old route, which checks the inputs on one thread, its new
+        route, with a parallel check and parallel kernels, and ordinary PyTorch operations. The card was one RTX 4090
+        in one Windows machine that was also running an ordinary desktop.</p>
       <p>A complete call includes the check of the inputs and the launch from Python as well as the kernel.
         The new route's forward call had medians from 31 to 395 microseconds across the shapes. The old route's
         reached 97.9 milliseconds. The new route became the default of the package after this study.</p>
