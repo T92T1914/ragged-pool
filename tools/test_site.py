@@ -40,6 +40,16 @@ class StaticPageTests(unittest.TestCase):
         self.assertEqual(set(record["figure_editions"].values()),
                          {"ragged-pool-obscur.png", "ragged-pool-obscur-narrow.png"})
 
+    def test_font_and_glyph_notes_leave_the_reader_text(self):
+        text = " ".join(self.page.lower().split())
+        for note in ("inter when available", "system font", "glyph", "font download"):
+            with self.subTest(note=note):
+                self.assertNotIn(note, text)
+        readme = " ".join((ROOT / "site/README.md").read_text(encoding="utf-8").lower().split())
+        for note in ("system font fallbacks", "painted inter glyphs", "analytics"):
+            with self.subTest(kept=note):
+                self.assertIn(note, readme)
+
     def test_missing_image_alternative_is_refused(self):
         changed = self.page.replace('alt="Conceptual CPU example:', 'data-description="Conceptual CPU example:')
         with self.assertRaisesRegex(ValueError, "Missing diagram alternative"):
