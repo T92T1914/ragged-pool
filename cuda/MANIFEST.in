@@ -30,6 +30,8 @@ include evidence/forward-kernel-study-windows-sm89-20261122.json
 include evidence/forward-switch-study-windows-sm89-20261122.json
 include evidence/forward-narrow-study-windows-sm89-20261125.json
 include evidence/complete-call-study-windows-sm89-20261215.json
+include evidence/compute-sanitizer-windows-sm89-20261216.json
+include evidence/compute-sanitizer-windows-sm89-20261220.json
 include evidence/complete_call_study-f008078-trace-O.json
 include evidence/complete_call_study-f008078-trace-P.json
 include evidence/complete_call_study-f008078-trace-C.json

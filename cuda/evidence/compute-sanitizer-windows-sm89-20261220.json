@@ -1,0 +1,38 @@
+{
+  "work": "295a60d-20261215-033938",
+  "wheel": "WHEEL ragged_pool_cuda-0.1.0-cp311-cp311-win_amd64.whl SHA256 12CD8EABC1DBB63704E646A58C8B70DDE4B24744A3DB2CCDF2DAD91B21B806DF",
+  "tests": [
+    "tests\\test_admission.py",
+    "tests\\test_backward_kernel.py",
+    "tests\\test_study_operations.py",
+    "tests\\test_forward_kernel.py"
+  ],
+  "tools_named": [
+    "synccheck"
+  ],
+  "deselected": [
+    "tests/test_admission.py::test_environment_switch_selects_the_public_admission_for_the_whole_process",
+    "tests/test_backward_kernel.py::test_environment_switch_selects_the_public_backward_for_the_whole_process",
+    "tests/test_study_operations.py::test_timelines_write_one_clean_new_trace_per_route"
+  ],
+  "interface_before": "key absent",
+  "interface_after": "key absent",
+  "tools": [
+    {
+      "tool": "synccheck",
+      "passed": true,
+      "exit_code": 0,
+      "timed_out": false,
+      "seconds": 181.2,
+      "sanitizer_summaries": [
+        "========= ERROR SUMMARY: 0 errors"
+      ],
+      "pytest_summary": "504 passed, 3 deselected in 178.64s (0:02:58)",
+      "log_sha256": "ADBA10DB853BD67FE9009B776EEFE7B61210D2CBE3EEE029BA6FA188978B5832"
+    }
+  ],
+  "probe": {
+    "skipped": true
+  },
+  "exit_code": 0
+}

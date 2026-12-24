@@ -36,7 +36,7 @@ p,li{max-width:74ch}
 .button{border:1px solid var(--accent);border-radius:.3rem;padding:.6rem .85rem;text-decoration:none;font-weight:600}
 figure{margin:2.5rem 0}
 figure img{display:block;width:100%;height:auto;border:1px solid var(--divider);border-radius:.5rem}
-figcaption,.fine{font-size:.9rem;color:var(--muted)}
+figcaption{font-size:.9rem;color:var(--muted)}
 figcaption{margin-top:.8rem}
 section{margin:2.5rem 0}
 .panel{background:var(--panel);border:1px solid var(--divider);border-radius:.6rem;padding:1.4rem}

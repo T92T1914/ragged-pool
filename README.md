@@ -159,10 +159,10 @@ of the 507 tests failed under every tool in the first run, because the PyTorch
 profiler they read could not start its CUDA tracing beside a sanitizer tool.
 The second run left those three out and passed the other 504.
 [Compute Sanitizer](cuda/COMPLETE_CALL.md#compute-sanitizer) in the complete
-call note names the tests and the limits. Both records,
-`env/sanitizer-run/20261216-051127/summary.json` and
-`env/sanitizer-run/20261220-062257/summary.json`, are local and not part
-of this repository.
+call note names the tests and the limits. The records are under
+`cuda/evidence`, one for
+[December 16](cuda/evidence/compute-sanitizer-windows-sm89-20261216.json) and
+one for [December 20](cuda/evidence/compute-sanitizer-windows-sm89-20261220.json).
 
 ## What the checks mean
 
