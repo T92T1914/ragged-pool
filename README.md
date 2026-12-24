@@ -150,7 +150,7 @@ In its forward plus backward step the eager PyTorch composition finished first,
 as predicted, on one of the fourteen shapes, Skewed full batch. A third forward
 kernel, written in Triton, is an option and not the default. In its
 [study](cuda/TRITON_KERNEL.md#results) 19 of 29 predictions held. All 29 were
-committed, with the cost model behind them, before the first timing run. The
+committed, together with the cost model, before the first timing run. The
 coinstallation and cross device resume guides retain the exact 0.1.0 wheel pair
 and link immutable historical source recipes. The 0.2.0 CPU release does not
 qualify a replacement pair or expand the CPU wheel's contract.
