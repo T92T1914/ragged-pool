@@ -404,7 +404,7 @@ The same three tests failed under every tool on December 16:
 
 All three read kernel launches from the PyTorch profiler, which could not start its CUDA tracing while a sanitizer tool was attached. The output of the third test holds the error, `CUPTI_ERROR_MULTIPLE_SUBSCRIBERS_NOT_SUPPORTED`, and the first two counted no launch of either kernel. The three pass without a tool in all five suite runs of this build, as the local log `cuda-check-295a60d-20261215-033938.log` shows. The December 20 run used `synccheck` alone, left the three out with `--deselect` and passed the other 504.
 
-These counts cover the launches the 504 tests make on one card. The choice of check and backward by environment variable in a fresh process, and the trace export, rest on the suite without a tool. The other test files of the companion were not part of either run. Both records are local and not part of this repository: `env/sanitizer-run/20261216-051127/summary.json` and `env/sanitizer-run/20261220-062257/summary.json`, each beside the output of its tools.
+These counts cover the launches the 504 tests make on one card. The choice of check and backward by environment variable in a fresh process, and the trace export, rest on the suite without a tool. The other test files of the companion were not part of either run. The records of the two runs are [evidence/compute-sanitizer-windows-sm89-20261216.json](evidence/compute-sanitizer-windows-sm89-20261216.json) and [evidence/compute-sanitizer-windows-sm89-20261220.json](evidence/compute-sanitizer-windows-sm89-20261220.json). The output of the tools they summarize is local and not part of this repository.
 
 ### What this shows
 
