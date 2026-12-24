@@ -3,10 +3,10 @@ name: Project explainer
 on:
   pull_request:
     branches: [main]
-    paths: ['site/**', 'tools/build_site.py', 'tools/test_site.py', 'docs/ragged-pool-*', 'docs/render_pooling_example.py', '.github/workflows/pages.yml']
+    paths: ['site/**', 'tools/build_site.py', 'tools/test_site.py', 'tools/test_notes.py', 'docs/ragged-pool-*', 'docs/render_pooling_example.py', '.github/workflows/pages.yml']
   push:
     branches: [main]
-    paths: ['site/**', 'tools/build_site.py', 'tools/test_site.py', 'docs/ragged-pool-*', 'docs/render_pooling_example.py', '.github/workflows/pages.yml']
+    paths: ['site/**', 'tools/build_site.py', 'tools/test_site.py', 'tools/test_notes.py', 'docs/ragged-pool-*', 'docs/render_pooling_example.py', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          # The site test reads each linked note at the revision its link names.
+          fetch-depth: 0
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
           python-version: '3.11.8'

@@ -1,9 +1,12 @@
 """Negative admission checks for the static page, with no native/PyTorch import."""
 import importlib.util
 import json
+import re
+import subprocess
 import unittest
 
-from build_site import FILES, FIGURE, ROOT, STUDY, build_record, validate_page, validate_sources
+from build_site import BLOB, FILES, FIGURE, ROOT, STUDY, build_record, validate_page, validate_sources
+from test_notes import PRIVATE_RECORD, found
 
 
 class StaticPageTests(unittest.TestCase):
@@ -81,6 +84,17 @@ class StaticPageTests(unittest.TestCase):
             with self.subTest(statement=statement):
                 self.assertIn(statement, text)
         self.assertIn(f"/{STUDY}/cuda/COMPLETE_CALL.md", section)
+
+    def test_linked_notes_cite_no_private_record_at_their_pinned_revision(self):
+        # A pinned link keeps showing the old text after a note changes, so read what it opens.
+        links = sorted(set(re.findall(re.escape(BLOB) + r"/([0-9a-f]{40})/([^\"#]+\.md)", self.page)))
+        self.assertIn((STUDY, "cuda/COMPLETE_CALL.md"), links)
+        for revision, path in links:
+            with self.subTest(note=path, revision=revision[:7]):
+                shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{revision}:{path}"],
+                                       capture_output=True, timeout=15)
+                self.assertEqual(shown.returncode, 0, "Reading a pinned note needs the full Git history")
+                self.assertEqual(found(PRIVATE_RECORD, shown.stdout.decode("utf-8")), [])
 
     def test_missing_image_alternative_is_refused(self):
         changed = self.page.replace('alt="Conceptual CPU example:', 'data-description="Conceptual CPU example:')
