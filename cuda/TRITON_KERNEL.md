@@ -1,6 +1,6 @@
 # The forward kernel written in Triton
 
-This note describes a third forward kernel for the companion, written in Triton and registered so that `torch.compile` traces into it. The two kernels in [csrc/pool.cu](csrc/pool.cu) stay, and the adaptive one from [FORWARD_KERNEL.md](FORWARD_KERNEL.md) stays the default. The cost model and the predictions below were written before the first timing run of this kernel. The note makes no general speed claim, and no Compute Sanitizer run covers the kernel.
+This note describes a third forward kernel for the companion, written in Triton and registered so that `torch.compile` traces into it. The two kernels in [csrc/pool.cu](csrc/pool.cu) stay, and the adaptive one from [FORWARD_KERNEL.md](FORWARD_KERNEL.md) stays the default. The cost model and the predictions below were written before the first timing run of this kernel. [The study](#results) ran on December 24, 2026, and 19 of its 29 predictions held. The note makes no general speed claim, and no Compute Sanitizer run covers the kernel.
 
 ## The mapping
 
@@ -164,5 +164,122 @@ The record also says whether repeated runs of `T` give identical bytes and wheth
 ## Limits
 
 The study covers one card in one machine with one driver, one toolkit, one Triton build and the bounded sizes of the companion. The backward is not timed, and neither is the first call of each kernel, which compiles it. A model that holds here says nothing about another card, and nothing in this note is a general speed claim.
+
+## Results
+
+The study ran once, on December 24, 2026 at 12:52 UTC, from `examples/triton_study.py` at revision 21cec02. Its record is [evidence/triton-kernel-study-windows-sm89-20261224.json](evidence/triton-kernel-study-windows-sm89-20261224.json), with 250 samples for every route and shape. The predictions above were committed in d2e10d7, before any run of the study script, and the model and the predictions have not changed since. The script exited 0 after 69 seconds.
+
+19 of the 29 predictions held: 8 of the 13 chains for the kernel alone, 9 of the 14 for the complete call and both predictions about the numbers. Each of the ten misses is named below.
+
+### What the measurement stood on
+
+1. The clock. NVML read 2865 MHz, the clock of the model, after 16066 of the 17500 complete calls and after 195 of the 210 blocks of launches. The other readings are all 2520 MHz. They cover Empty batch and the first part of Empty groups, so every shape with items ran at the model's clock.
+2. The load. The card belonged to a working desktop. The log of the run, which is not part of the record, shows no game open. Five utilization readings before the start were 6, 1, 2, 1 and 2 percent.
+3. The event timer. Its steps are about 1.02 microseconds, as in the earlier studies. Below about 10 microseconds two medians one step apart already differ by more than 10 percent.
+4. The time outside the kernel. On the last three shapes, Narrowest full batch, Skewed full batch and Widest singletons, every route took longer outside its kernel, probably on the host. The part of a call of `A` beyond its kernel had medians of 87 to 88 microseconds there and of 52 to 60 on the ten shapes before them that launch a kernel. The eager composition took 1.4 to 1.5 times its December median there and 0.86 to 1.04 times on the eleven shapes before them. On Narrowest full batch the five rounds of `A` had medians of 93.7, 93.7, 95.3, 61.3 and 92.6 microseconds. The kernel only times, which come from the card's own timer, do not show the slowdown. Slow rounds also occur earlier, on single routes: on Singletons three of the five rounds of `I` had medians of 512 to 536 microseconds and the other two 372 and 376. The record holds no reading of the processor, so the cause is not known.
+
+### Kernel only
+
+Microseconds, the median with the 5th and 95th percentiles in brackets.
+
+| Case | E | A | T | Predicted | Result |
+| --- | --- | --- | --- | --- | --- |
+| Empty batch | 2.0 (1.0 to 26.7) | 2.0 (1.0 to 25.6) | 2.0 (1.0 to 41.1) | no kernel runs | |
+| Empty groups | 3.2 (3.1 to 41.2) | 3.2 (3.1 to 36.9) | 3.1 (3.1 to 37.1) | `E ≈ A ≈ T` | held |
+| Singletons | 6.1 (5.1 to 37.3) | 5.1 (5.1 to 45.6) | 10.2 (9.2 to 47.6) | `E ≈ A < T` | missed `E ≈ A` |
+| Many short | 11.3 (10.2 to 51.7) | 6.1 (5.1 to 44.7) | 9.2 (9.2 to 44.0) | `A < T < E` | held |
+| Balanced | 80.9 (79.9 to 91.1) | 8.2 (8.2 to 43.0) | 9.2 (9.2 to 43.6) | `A ≈ T < E` | missed `A ≈ T` |
+| Skewed | 2333.7 (2332.7 to 2343.0) | 89.1 (88.1 to 90.1) | 43.0 (43.0 to 44.0) | `T < A < E` | held |
+| One long | 5968.9 (5967.9 to 6349.9) | 133.1 (132.1 to 135.2) | 77.8 (76.8 to 77.8) | `T < A < E` | held |
+| Wide | 436.2 (435.2 to 437.2) | 10.2 (10.2 to 50.3) | 11.3 (10.2 to 49.2) | `A ≈ T < E` | missed `A ≈ T` |
+| Full batch float32 | 241.8 (241.7 to 242.7) | 9.2 (8.2 to 43.0) | 12.3 (11.3 to 51.7) | `A < T < E` | held |
+| Full batch float64 | 221.2 (220.2 to 222.2) | 8.2 (8.2 to 43.5) | 9.2 (8.2 to 46.2) | `A ≈ T < E` | missed `A ≈ T` |
+| One full group | 27699.2 (27696.7 to 28176.4) | 286.7 (285.7 to 288.3) | 314.4 (313.3 to 315.4) | `A < T < E` | missed `A < T` |
+| Narrowest full batch | 28.7 (27.6 to 29.7) | 6.1 (5.1 to 42.0) | 7.2 (6.1 to 42.0) | `A < T < E` | held |
+| Skewed full batch | 28154.9 (28152.8 to 28893.1) | 340.0 (340.0 to 341.0) | 567.3 (566.3 to 570.0) | `A < T < E` | held |
+| Widest singletons | 13.3 (12.3 to 39.9) | 5.1 (5.1 to 46.6) | 9.2 (9.2 to 50.7) | `A < T < E` | held |
+
+### Complete call
+
+Microseconds, the median with the 5th and 95th percentiles in brackets.
+
+| Case | E | A | T | C | I | Predicted | Result |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 41.9 (40.8 to 59.7) | 41.5 (40.7 to 52.4) | 81.9 (78.6 to 121.4) | 346.9 (328.6 to 493.7) | 170.9 (161.9 to 253.9) | `E ≈ A < T < I < C` | held |
+| Empty groups | 55.4 (54.7 to 71.6) | 55.1 (54.6 to 67.7) | 95.0 (89.7 to 120.6) | 351.1 (336.9 to 483.5) | 190.7 (185.0 to 264.8) | `E ≈ A < T < I < C` | held |
+| Singletons | 59.5 (57.8 to 86.6) | 58.5 (57.6 to 74.2) | 104.0 (96.9 to 140.6) | 616.2 (546.1 to 962.1) | 446.3 (362.7 to 648.3) | `E ≈ A < T < I < C` | held |
+| Many short | 65.7 (64.1 to 82.4) | 60.6 (58.9 to 81.2) | 103.9 (99.4 to 122.0) | 585.0 (548.5 to 887.0) | 388.6 (373.7 to 607.4) | `A < E < T < I < C` | missed `A < E` |
+| Balanced | 136.4 (134.2 to 147.1) | 62.8 (62.0 to 77.7) | 102.7 (98.4 to 131.7) | 570.5 (540.8 to 900.3) | 405.7 (391.3 to 567.5) | `A < T < E < I < C` | held |
+| Skewed | 2410.5 (2391.3 to 2500.5) | 146.3 (142.2 to 177.4) | 139.4 (133.6 to 199.2) | 631.1 (589.9 to 992.4) | 416.1 (400.0 to 614.4) | `T < A < I < C < E` | missed `T < A` |
+| One long | 6055.6 (6033.3 to 6401.0) | 188.0 (185.2 to 227.4) | 176.4 (168.4 to 267.6) | 793.5 (740.5 to 1155.0) | 553.6 (532.1 to 790.6) | `T < A < I < C < E` | missed `T < A` |
+| Wide | 495.4 (489.1 to 552.9) | 65.6 (62.9 to 86.8) | 107.9 (101.4 to 177.1) | 643.6 (576.1 to 1176.6) | 411.4 (394.5 to 599.8) | `A < T < I < E < C` | held |
+| Full batch float32 | 300.4 (297.5 to 336.7) | 65.9 (63.6 to 93.3) | 112.8 (103.7 to 187.9) | 618.4 (575.9 to 1061.0) | 404.1 (390.4 to 603.8) | `A < T < E < I < C` | held |
+| Full batch float64 | 278.1 (274.8 to 306.1) | 63.3 (61.9 to 74.6) | 103.2 (99.8 to 131.7) | 619.6 (577.1 to 904.1) | 417.5 (388.5 to 636.8) | `A < T < E < I < C` | held |
+| One full group | 27927.5 (27787.8 to 28801.8) | 346.6 (338.8 to 382.4) | 412.5 (406.0 to 480.2) | 813.1 (762.5 to 1129.7) | 542.1 (528.5 to 682.0) | `A < T < I < C < E` | held |
+| Narrowest full batch | 112.1 (102.7 to 122.3) | 93.3 (61.0 to 119.4) | 152.6 (98.4 to 173.9) | 1093.5 (794.7 to 1217.7) | 605.4 (370.8 to 712.2) | `A < E < T < I < C` | held |
+| Skewed full batch | 28363.1 (28260.6 to 28865.0) | 427.6 (398.6 to 440.7) | 721.5 (670.6 to 794.0) | 1163.2 (695.4 to 1313.4) | 733.2 (494.1 to 866.5) | `A < I < T < C < E` | missed `I < T` |
+| Widest singletons | 80.3 (66.5 to 108.7) | 93.4 (60.2 to 106.3) | 156.5 (101.7 to 178.0) | 873.2 (577.7 to 1175.7) | 663.7 (392.6 to 728.4) | `A < E < T < I < C` | missed `A < E` |
+
+### The misses and their reasons
+
+Kernel only:
+
+1. Singletons, `E ≈ A`. The medians are 6.1 and 5.1 microseconds, one step of the timer apart. Both were 6.1 in the record the prediction came from.
+2. Balanced, Wide and Full batch float64, `A ≈ T`. In all three the Triton kernel is one step above the adaptive one. The model had it about 7 percent above on Balanced and Wide, inside the band, and in the gap just outside it on Full batch float64. The paragraph on likely misses named these three ties.
+3. One full group, `A < T`. The adaptive kernel is ahead, 286.7 against 314.4 microseconds, but its median is only 8.8 percent below the other. The adaptive kernel is what moved the pair into the band. It took 17 percent more than the 245.8 it had in all three forward runs of November, the number the prediction used, while the Triton kernel took 11 percent more than the model gave it. On the other three long shapes the adaptive kernel took what it took in November, within one step of the timer. Two known changes lie between those runs and this one. The driver went from 621.24 to 621.47, and e0c665c moved the loops of the kernel into functions it shares with the adaptive backward. The source still does the same arithmetic, but the machine code of the kernel in the two installed libraries differs, in both dtypes. This record cannot tell the two causes apart. The slower kernel was probably already there in the complete call study of December 15, whose build had both changes: the 84 microseconds the model found outside the kernel on this shape, twice the usual 42, become 43 when 286.7 is taken for the kernel.
+
+Complete call:
+
+1. Many short, `A < E`. The model's own numbers put `A` 9.8 percent below `E`, in the gap named under Predictions, where the nearer relation was taken. The kernels differ by 5.2 microseconds, as predicted, and the calls by 5.1. The rest of the call took 54.5 microseconds and not 42, which lowers the difference to 7.8 percent.
+2. Skewed and One long, `T < A`. The Triton route has the lower median on both, 139.4 against 146.3 and 176.4 against 188.0 microseconds, which is 5 and 6 percent. Its kernel saved 46.1 and 55.3 microseconds, within a microsecond of the model. The route cost 39 and 44 microseconds more than the adaptive route outside the kernel, where the model had 31, and that took most of the margin.
+3. Skewed full batch, `I < T`. The medians are 733.2 and 721.5 microseconds where the model had 441 and 552. The Triton kernel took 88 microseconds more than the model gave it. The compiled composition took 292 more, on one of the three shapes where every route was slow outside its kernel. In the fifth round the medians are 641.8 for `I` and 719.9 for `T`, so `I < T` holds there, which suggests that the slowdown decided the order.
+4. Widest singletons, `A < E`. The medians are 93.4 and 80.3 microseconds, although the adaptive kernel is 8 microseconds faster. This is another of the three slow shapes. Four of the five rounds of `A` were slow, with medians of 93.5 to 94.3, and three of the five rounds of `E`, with 88.5 to 97.7. In the fourth round, where neither was, the medians are 60.7 and 68.3 and the relation holds.
+
+### The model against the measurement
+
+| Case | Model | Measured | Measured over model |
+| --- | --- | --- | --- |
+| Empty groups | 4.1 | 3.1 | 0.76 |
+| Singletons | 10.0 | 10.2 | 1.02 |
+| Many short | 10.1 | 9.2 | 0.91 |
+| Balanced | 9.9 | 9.2 | 0.93 |
+| Skewed | 42.8 | 43.0 | 1.00 |
+| One long | 77.2 | 77.8 | 1.01 |
+| Wide | 10.9 | 11.3 | 1.04 |
+| Full batch float32 | 11.7 | 12.3 | 1.05 |
+| Full batch float64 | 9.1 | 9.2 | 1.01 |
+| One full group | 283.3 | 314.4 | 1.11 |
+| Narrowest full batch | 7.5 | 7.2 | 0.96 |
+| Skewed full batch | 479.3 | 567.3 | 1.18 |
+| Widest singletons | 10.0 | 9.2 | 0.92 |
+
+The model is within 11 percent on eleven of the thirteen shapes that launch the kernel. On Empty groups it is one timer step too high. On Skewed full batch it is 88 microseconds too low, the largest error by far.
+
+The four long shapes show where the model is wrong. Subtracting the launch floor of 4.1 microseconds and the double arithmetic from the measured time, and dividing the rest by the steps, gives the waiting per step that the model sets at 900 cycles everywhere:
+
+| Case | Columns | Dtype | Steps | Double arithmetic, microseconds | Cycles of waiting per step |
+| --- | --- | --- | --- | --- | --- |
+| Skewed | 32 | float32 | 24 | 31.1 | 926 |
+| One long | 16 | float64 | 64 | 53.0 | 927 |
+| One full group | 128 | float64 | 288 | 188.7 | 1210 |
+| Skewed full batch | 128 | float32 | 281 | 386.9 | 1797 |
+
+With 16 and 32 columns the result agrees with the assumed 900 cycles within one step of the event timer, which is 122 cycles per loop step on Skewed and 46 on One long. With the 3.1 microseconds measured on Empty groups as the launch floor, the two become 1046 and 972. With 128 columns one timer step is only 10 cycles, and a loop step takes a third more than 900 in float64 and twice as much in float32. The model has no term for that. The extra cycles could be shared memory traffic for the sums or double arithmetic that runs below two instructions per cycle. This record cannot tell which, because no profile ran.
+
+Outside the kernel three assumptions were too low.
+
+1. The part of a call the CUDA routes spend outside the kernel was 42 microseconds in the model and has a median of 55 over the nine shapes with items that ran before the slowdown. The same route took about 13 microseconds less in the December study. What changed is not explained.
+2. The Triton route costs a median of 40 microseconds more than the adaptive route outside the kernel, over the eleven shapes before the slowdown, and the model had 31. The 15 of those 31 that stood for the second pass through the dispatcher and Python had no record behind them.
+3. The compiled composition took 41 to 90 microseconds more than the model on ten of those eleven shapes, and 166 more on Singletons, where three of its rounds were slow. The note called this the weakest part of the model.
+
+### The numbers themselves
+
+Both predictions held. The largest difference between `T` and `A` on a float64 shape is 6.7e-16, below `1e-14`. On the four shapes with a group of 1000 items or more the measured kernel time is 1.00, 1.01, 1.11 and 1.18 times the model's number, inside the 25 percent. On every float32 shape `T` and `A` returned the same bytes, and repeated runs of `T` returned the same bytes on all fourteen shapes. Every checked output stayed inside the documented tolerance of float64 math on the CPU.
+
+### What this shows
+
+On one RTX 4090 the Triton kernel takes 48 and 58 percent of the adaptive kernel's time on the two shapes with one long group of 32 or 16 columns, Skewed and One long. On the other shapes with items the adaptive kernel is faster, by one timer step on the short groups of Balanced and by 227 microseconds on Skewed full batch. In a complete call the saving on the two long shapes shrinks to 5 and 6 percent, because the Triton route cost 39 and 44 microseconds more outside the kernel there, and on every other shape the adaptive route is ahead of the Triton route. The adaptive kernel therefore stays the default.
+
+The compiled composition was faster than the eager one on all fourteen shapes, by a factor of 1.3 to 2.0, and its median was above that of the Triton route on every shape, on Skewed full batch by less than 2 percent.
 
 Implementation and verification use AI coding assistance, consistent with [NOTICE](NOTICE).
