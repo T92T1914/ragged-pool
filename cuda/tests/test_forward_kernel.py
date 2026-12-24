@@ -222,10 +222,19 @@ def switch_for_width(width):
     return min(4 * 32, 8 * (32 // row_lanes(width)))
 
 
+def triton_output(values, logits, offsets):
+    """The Triton kernel's own output. Its double sums run in another order than the adaptive kernel's."""
+    from ragged_pool_cuda.triton_forward import ragged_pool_triton
+    return ragged_pool_triton(values, logits, offsets)
+
+
 def test_public_pool_matches_the_kernel_this_process_selected():
     values, logits, offsets = batch([3, 0, 40, 1], 9, torch.float64, seed=72600)
-    chosen = EXISTING if os.environ.get("RAGGED_POOL_CUDA_FORWARD") == "existing" else ADAPTIVE
-    expected, _ = study(values, logits, offsets, chosen, switch_for_width(9))
+    setting = os.environ.get("RAGGED_POOL_CUDA_FORWARD")
+    if setting == "triton":
+        expected = triton_output(values, logits, offsets)
+    else:
+        expected, _ = study(values, logits, offsets, EXISTING if setting == "existing" else ADAPTIVE, switch_for_width(9))
     assert same_bytes(ragged_pool(values, logits, offsets), expected)
 
 
@@ -268,7 +277,7 @@ def test_public_pool_takes_the_path_the_width_rule_names(width):
     # D > 16 it cannot, because both paths add those 8 items in the same order,
     # so the choice cannot change the result.
     switch = switch_for_width(width)
-    adaptive = os.environ.get("RAGGED_POOL_CUDA_FORWARD") != "existing"
+    setting = os.environ.get("RAGGED_POOL_CUDA_FORWARD")
     checked = 0
     for length in (switch + 1, switch):
         if length < witness_length(width):
@@ -277,10 +286,12 @@ def test_public_pool_takes_the_path_the_width_rule_names(width):
         warp, _ = study(values, logits, offsets, ADAPTIVE, 4096)
         block, _ = study(values, logits, offsets, ADAPTIVE, 0)
         assert warp[0, 0].item() == 0.0 and block[0, 0].item() != 0.0
-        if adaptive:
-            expected = block if length > switch else warp
-        else:
+        if setting == "triton":
+            expected = triton_output(values, logits, offsets)  # one path for every length
+        elif setting == "existing":
             expected, _ = study(values, logits, offsets, EXISTING)
+        else:
+            expected = block if length > switch else warp
         assert same_bytes(ragged_pool(values, logits, offsets), expected)
         checked += 1
     assert checked == (2 if width <= 16 else 1)
