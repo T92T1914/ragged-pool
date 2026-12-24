@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RELEASE = "ddf8002cfd351723ff7a9e6c7471a966b8fe33db"
 THEME = "7a57fe750ff50205a17e1d342106a0d3f2777159"
 FIGURE = "bb59fe1aba6297458bed1478c43aabe72c220c64"
+STUDY = "1ca5a9088fc349cff0274ae6b461685c6c1dc846"
 RECEIPT = "docs/ragged-pool-rendering.json"
 RENDERER = "docs/render_pooling_example.py"
 BLOB = "https://github.com/T92T1914/ragged-pool/blob"
@@ -98,7 +99,7 @@ def validate_sources(root=ROOT):
         require(receipt["outputs_sha256"].get(f"docs/{name}") == expected,
                 f"Diagram differs from its rendering receipt: {name}")
     for reference in page.references:
-        for revision in (RELEASE, FIGURE):
+        for revision in (RELEASE, FIGURE, STUDY):
             marker = f"https://github.com/T92T1914/ragged-pool/blob/{revision}/"
             if reference.startswith(marker):
                 local = root / urlsplit(reference[len(marker):]).path
