@@ -123,8 +123,8 @@ All times are microseconds. Each chain links neighbours, and no chain can say th
 Three more predictions concern the floor.
 
 1. On the twelve shapes with items, the median of `G` in the complete call minus `card`, the model's time on the card without the 2.8 of an event pair, lies between 10 and 20 microseconds. That is the host's part of the floor under capture.
-2. On the same shapes the median of `A` in the complete call is at least 30 microseconds above that of `G`. Both run the same check and the same pooling work on the card, so the difference is the host's.
-3. On the seven shapes a bucket serves with padding, spare groups or both, `B` takes 5 to 30 microseconds more than `F`. It cuts six slices out of its buffers and its output and launches one addition for the offsets of the padding, for which the model has no record and assumes about 15. The seven are Empty batch, Empty groups, Balanced, Skewed, One long, Wide and One full group. The four full batches fill a bucket exactly, and the other three have 128 groups and too few items for one.
+2. On the same shapes the median of `A` in the complete call is at least 30 microseconds above that of `G`. Both run the same check and the same pooling work on the card. `A` also fills its output and copies four bytes there, about 4 microseconds with the gaps, and the rest of the difference is the host's.
+3. On the seven shapes a bucket serves with padding, spare groups or both, `B` takes 5 to 30 microseconds more than `F`. It cuts six more slices, out of its buffers, its output and the batch's offsets, and launches one addition for the offsets of the padding, for which the model has no record and assumes about 15. The seven are Empty batch, Empty groups, Balanced, Skewed, One long, Wide and One full group. The four full batches fill a bucket exactly, and the other three have 128 groups and too few items for one.
 
 ### `torch.compile` with `mode="reduce-overhead"`
 
