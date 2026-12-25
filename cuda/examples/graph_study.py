@@ -12,13 +12,16 @@ smallest bucket. C is the eager composition of the forward study, and H replays 
 composition with the result of its check left on the card.
 
 Every route is checked against float64 math on the CPU before any timing, and so is the
-output of every timed block. A failed check stops the run. The draws, the judging of a chain
+last output of every timed block. A replay returns the same memory each time, so that memory
+is spoiled before each block, where a replay that wrote nothing would show. A failed check
+stops the run. The draws, the judging of a chain
 and the reading of the card's load come from forward_study.py and complete_call_study.py
 beside this file, so the fourteen shapes get the values and logits of the earlier studies.
 """
 import argparse
 import ctypes
 from hashlib import sha256
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -189,7 +192,12 @@ class Routes:
             composition_deferred(*static)
             with torch.cuda.graph(graph):
                 pooled, invalid = composition_deferred(*static)
-        self.own, self.graph, self.static, self.invalid = own, graph, static, invalid
+        self.own, self.graph, self.static, self.pooled, self.invalid = own, graph, static, pooled, invalid
+        self.padded, self.deferred_status = None, None
+
+        def deferred(values, logits, offsets):
+            output, self.deferred_status = ragged_pool_deferred(values, logits, offsets)
+            return output
 
         def replay(values, logits, offsets):
             own.graph.replay()
@@ -207,8 +215,7 @@ class Routes:
             return pooled
 
         self.calls = {"A": CC.route_forward(CC.PARALLEL, CC.ADAPTIVE),
-                      "D": lambda *inputs: ragged_pool_deferred(*inputs)[0],
-                      "G": replay, "F": captured(own), "C": FS.composition, "H": replay_composition}
+                      "D": deferred, "G": replay, "F": captured(own), "C": FS.composition, "H": replay_composition}
         self.bucket = None
         if (count, groups) not in ((256, GROUPS), (1024, GROUPS), (4096, GROUPS)):
             try:
@@ -219,9 +226,22 @@ class Routes:
             self.padded = CapturedPool(self.bucket, GROUPS, width, values.dtype)
             self.calls["B"] = captured(self.padded)
 
+    def spoil(self):
+        """Fill what the graphs write with NaN and with codes no check gives, outside any timed span."""
+        with torch.no_grad():
+            for pool in (self.own, self.padded):
+                if pool is not None:
+                    pool._pooled.fill_(float("nan"))
+                    pool.status.fill_(-1)
+            self.pooled.fill_(float("nan"))
+            self.invalid.fill_(True)
+
     def check_status(self):
-        """Every status and the composition's own check must say that the batch was valid."""
+        """The last status of D and of each graph, and the composition's check, must say the batch was valid."""
+        raise_for_status(self.deferred_status)
         raise_for_status(self.own.status)
+        if self.padded is not None:
+            raise_for_status(self.padded.status)
         if bool(self.invalid.item()):
             raise AssertionError("the captured composition refused a valid batch")
 
@@ -303,6 +323,7 @@ def check_case(case, routes):
     values, logits, offsets, upstream = case["cuda"]
     expected = FS.oracle(*case["cpu"][:3])
     outputs, record = {}, {}
+    routes.spoil()
     with torch.inference_mode():
         for name, call in routes.calls.items():
             output = call(values, logits, offsets).clone()
@@ -335,6 +356,7 @@ def time_complete(case, routes, plan, references, expected, nvml):
             for name in FS.rotated(names, round_index):
                 call = calls[name]
                 output = None
+                routes.spoil()
                 for _ in range(plan["samples"]):
                     output = None
                     torch.cuda.synchronize()
@@ -345,6 +367,9 @@ def time_complete(case, routes, plan, references, expected, nvml):
                     loads[name].append(nvml.read())
                 identical[name] &= CC.results_match(case, name, (output,), (references[name],), (expected,), (upstream,))
                 del output
+        # Every graph was spoiled before the last block, so each one replays once more for the check.
+        for name in names:
+            calls[name](values, logits, offsets)
     routes.check_status()
     return {name: series(samples[name], loads[name], {"last_output_of_each_round_identical_bytes": identical[name]})
             for name in names}
@@ -355,6 +380,7 @@ def time_card(case, routes, plan, references, expected, nvml, hold):
     inputs, upstream = case["cuda"][:3], case["cuda"][3]
 
     def block(name, repeats):
+        routes.spoil()
         return native_launches(case, repeats) if name == "A" else held_calls(routes.calls[name], inputs, repeats, hold)
 
     samples, loads = {name: [] for name in CARD}, {name: [] for name in CARD}
@@ -376,6 +402,11 @@ def time_card(case, routes, plan, references, expected, nvml, hold):
     if not case["lengths"]:
         result["A"]["note"] = "No kernel launches for an empty batch. The event pairs enclose no work."
     return result
+
+
+def kernel_kind(name):
+    """The kinds of complete_call_study.py with the guarded kernel of the deferred route told apart."""
+    return "guarded adaptive forward" if "pool_forward_adaptive_guarded" in name else CC.kernel_kind(name)
 
 
 def summarize_trace(events):
@@ -401,7 +432,7 @@ def summarize_trace(events):
         spans = [(event["ts"], event["ts"] + event["dur"]) for event in on_card]
         summaries.append({
             "step": step["name"], "step_us": round(step["dur"], 3),
-            "on_card": [{"what": event["cat"] if event["cat"] != "kernel" else CC.kernel_kind(event["name"]),
+            "on_card": [{"what": event["cat"] if event["cat"] != "kernel" else kernel_kind(event["name"]),
                          "start_us": round(event["ts"] - begin, 3), "duration_us": round(event["dur"], 3)}
                         for event in on_card],
             "card_span_us": round(max(stop for _, stop in spans) - spans[0][0], 3) if spans else 0.0,
@@ -465,7 +496,7 @@ def compile_outcome(name):
     inputs = case["cuda"][:3]
     function = {"pool": ragged_pool, "deferred": ragged_pool_deferred, "composition": FS.composition}[name]
     compiled = torch.compile(function, mode="reduce-overhead", dynamic=False)
-    result = {"function": name, "calls": 0, "error": None}
+    result = {"function": name, "calls": 0, "errors": []}
     outputs = []
     with torch.no_grad():
         eager = function(*inputs)
@@ -476,17 +507,16 @@ def compile_outcome(name):
                 outputs.append((output if torch.is_tensor(output) else output[0]).clone())
                 result["calls"] += 1
         except Exception as error:  # The outcome is the record, whatever its class.
-            result["error"] = {"type": type(error).__name__, "message": first_line(error)}
+            result["errors"] = error_chain(error)
     from torch._inductor.cudagraph_trees import get_manager
 
     manager = get_manager(0, create_if_none_exists=False)
     result.update({
         "graphs_recorded": 0 if manager is None else count_graphs(manager.roots),
         "cudagraph_skips": counters["inductor"].get("cudagraph_skips", 0),
-        "graph_breaks": {CC.LOCAL_PATH.sub("", key.splitlines()[0]): value
-                         for key, value in counters["graph_break"].items()},
-        "messages": sorted({message.splitlines()[0] for message in messages if "cudagraph" in message.lower()})})
-    if result["error"] is None:
+        "graph_breaks": [clean(key.strip().splitlines()[0]) for key in counters["graph_break"]],
+        "messages": sorted({clean(message.splitlines()[0]) for message in messages if "cudagraph" in message.lower()})})
+    if not result["errors"]:
         reference = eager if torch.is_tensor(eager) else eager[0]
         result["every_output_matches_eager"] = all(
             torch.allclose(output, reference, rtol=2e-5, atol=2e-6) for output in outputs)
@@ -498,21 +528,53 @@ def count_graphs(nodes_by_function):
     return sum(1 + count_graphs(node.children) for nodes in (nodes_by_function or {}).values() for node in nodes)
 
 
-def first_line(error):
-    """The first line of an error that says something, without a local path."""
-    lines = [line.strip() for line in str(error).splitlines() if line.strip()]
-    return CC.LOCAL_PATH.sub("", lines[0]) if lines else ""
+def clean(text):
+    """The text without links and local paths. A path goes up to its closing quote or the end of the line."""
+    text = re.sub(r"\w+://\S*", "<link>", text)
+    return re.sub(r"""(?:[A-Za-z]:[\\/]|/home/|/Users/)[^"'\n]*""", "<path>", text)
+
+
+def error_chain(error):
+    """The class and the first two lines of an error and of every error it replaced or was raised from.
+
+    Leaving a capture raises an error of its own when the capture failed, so the error that
+    names the reason can stand behind the one that reached the caller.
+    """
+    chain, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+        chain.append({"type": type(error).__name__, "message": clean("\n".join(lines[:2]))})
+        error = error.__cause__ or error.__context__
+    return chain
 
 
 def compile_outcomes():
+    """Each function in a process of its own. A child that hangs or dies is an outcome and not the end of the run."""
     result = []
     for name in OUTCOMES:
-        completed = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--compile-outcome", name],
-                                   capture_output=True, text=True, timeout=600, check=False)
-        found = [line for line in completed.stdout.splitlines() if line.startswith("OUTCOME ")]
-        result.append(json.loads(found[-1][8:]) if found else {
-            "function": name, "error": {"type": "process", "message": f"exit code {completed.returncode}"}})
+        problem = None
+        try:
+            completed = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--compile-outcome", name],
+                                       capture_output=True, text=True, timeout=300, check=False)
+            found = [line for line in completed.stdout.splitlines() if line.startswith("OUTCOME ")]
+            if not found:
+                problem = {"type": "process", "message": f"exit code {completed.returncode} and no outcome"}
+        except subprocess.TimeoutExpired:
+            problem = {"type": "process", "message": "no outcome after 300 seconds"}
+        result.append(json.loads(found[-1][8:]) if problem is None else
+                      {"function": name, "calls": 0, "errors": [problem]})
     return result
+
+
+def check_setting():
+    """The outcomes name the default pool, and Inductor builds no graph for the card without Triton."""
+    for name in ("RAGGED_POOL_CUDA_ADMISSION", "RAGGED_POOL_CUDA_FORWARD"):
+        if os.environ.get(name):
+            raise SystemExit(f"Unset {name}. The study times the default route, and its child processes inherit the setting")
+    from torch.utils._triton import has_triton
+    if not has_triton():
+        raise SystemExit("Install Triton first. Without it every reduce-overhead outcome is a missing compiler")
 
 
 def graph_scheduling():
@@ -555,21 +617,26 @@ def outcome_predictions(outcomes):
     found = {item["function"]: item for item in outcomes}
 
     def captured(item):
-        return (item["error"] is None and not item.get("cudagraph_skips") and bool(item.get("graphs_recorded"))
+        return (not item["errors"] and not item.get("cudagraph_skips") and bool(item.get("graphs_recorded"))
                 and item.get("every_output_matches_eager", False))
 
-    pool = found["pool"]
+    pool, composition = found["pool"], found["composition"]
+    # The first call only runs the function, so a recording that fails does so in a later call.
+    wait = any("CUDA error" in item["message"] and "captur" in item["message"] for item in pool["errors"])
+    breaks = composition.get("graph_breaks", [])
     return [
-        {"predicted": "pool is not skipped and its recording fails with a CUDA error",
-         "held": not pool.get("cudagraph_skips") and pool["error"] is not None and pool["error"]["type"] != "process"},
+        {"predicted": "The mode tries to record pool, and the recording fails with a CUDA error about the wait",
+         "held": pool["calls"] >= 1 and not pool.get("cudagraph_skips") and wait},
         {"predicted": "ragged_pool_deferred is captured without a skip", "held": captured(found["deferred"])},
         {"predicted": "The composition breaks into two graphs at its .item() and both are captured",
-         "held": captured(found["composition"]) and found["composition"]["graphs_recorded"] == 2},
+         "held": captured(composition) and composition["graphs_recorded"] == 2
+                 and len(breaks) == 1 and "item()" in breaks[0]},
     ]
 
 
 def run(arguments):
     started = time.perf_counter()
+    check_setting()
     torch.set_num_threads(1)
     if torch.get_num_interop_threads() != 1:
         torch.set_num_interop_threads(1)
@@ -607,8 +674,8 @@ def run(arguments):
         "environment": {
             "python": sys.version, "platform": platform.platform(), "torch": torch.__version__,
             "torch_cuda_runtime": torch.version.cuda,
+            "triton_windows": importlib.metadata.version("triton-windows"),
             "hardware_accelerated_gpu_scheduling": graph_scheduling(),
-            "admission_setting": os.environ.get("RAGGED_POOL_CUDA_ADMISSION", "unset"),
             "device_count": torch.cuda.device_count(), "device_name": properties.name,
             "capability": f"{properties.major}.{properties.minor}", "sm_count": properties.multi_processor_count,
             "total_memory_bytes": properties.total_memory, "driver": FS.nvidia_smi("name,driver_version"),
@@ -645,6 +712,8 @@ def run(arguments):
             raise AssertionError(f"{case['name']} does not draw the forward study's data")
     routes = {case["name"]: Routes(case) for case in cases}
     checks = {case["name"]: check_case(case, routes[case["name"]]) for case in cases}  # Before any timing.
+    # These need no quiet card, and a problem in them shows before the timing and not after it.
+    record["reduce_overhead"] = {"case": OUTCOME_CASE, "calls": OUTCOME_CALLS, "outcomes": compile_outcomes()}
     hold = Hold(device)
     for case in cases:
         name = case["name"]
@@ -672,7 +741,6 @@ def run(arguments):
     nvml.close()
     timeline_case = next(case for case in cases if case["name"] == TIMELINE_CASE)
     record["timelines"] = timelines(timeline_case, routes[TIMELINE_CASE], plan, arguments.output)
-    record["reduce_overhead"] = {"case": OUTCOME_CASE, "calls": OUTCOME_CALLS, "outcomes": compile_outcomes()}
     record["numeric_predictions"] = numeric_predictions(record["cases"])
     record["reduce_overhead_predictions"] = outcome_predictions(record["reduce_overhead"]["outcomes"])
     judged = [item for case in record["cases"] for item in case["prediction"].values()]

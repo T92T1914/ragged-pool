@@ -118,15 +118,75 @@ def test_the_floor_predictions_are_judged_at_their_bounds(study):
     assert [item["held"] for item in missed] == [False, False, False]
 
 
-def test_the_outcomes_of_reduce_overhead_are_judged(study):
-    good = {"error": None, "cudagraph_skips": 0, "graphs_recorded": 1, "every_output_matches_eager": True}
-    refused = {"error": {"type": "RuntimeError", "message": "CUDA error"}, "cudagraph_skips": 0, "graphs_recorded": 0}
-    as_predicted = [{"function": "pool", **refused}, {"function": "deferred", **good},
-                    {"function": "composition", **good, "graphs_recorded": 2}]
-    assert [item["held"] for item in study.outcome_predictions(as_predicted)] == [True, True, True]
-    otherwise = [{"function": "pool", **good}, {"function": "deferred", **good, "cudagraph_skips": 1},
-                 {"function": "composition", **good}]
-    assert [item["held"] for item in study.outcome_predictions(otherwise)] == [False, False, False]
+GOOD = {"calls": 5, "errors": [], "cudagraph_skips": 0, "graphs_recorded": 1, "every_output_matches_eager": True}
+WAIT = {"type": "AcceleratorError", "message": "CUDA error: operation not permitted when stream is capturing"}
+BREAK = "Unsupported Tensor.item() call with capture_scalar_outputs=False"
+
+
+def test_the_outcomes_of_reduce_overhead_are_judged_as_the_note_words_them(study):
+    def judged(pool, deferred, composition):
+        outcomes = [{"function": "pool", **pool}, {"function": "deferred", **deferred},
+                    {"function": "composition", **composition}]
+        return [item["held"] for item in study.outcome_predictions(outcomes)]
+
+    failed = {"calls": 1, "errors": [WAIT], "cudagraph_skips": 0, "graphs_recorded": 0}
+    broken = {**GOOD, "graphs_recorded": 2, "graph_breaks": [BREAK]}
+    assert judged(failed, GOOD, broken) == [True, True, True]
+    assert judged(GOOD, {**GOOD, "cudagraph_skips": 1}, GOOD) == [False, False, False]
+    missing = {"type": "BackendCompilerFailed", "message": "backend='inductor' raised:\nTritonMissing: triton not installed"}
+    process = {"type": "process", "message": "exit code 1 and no outcome"}
+    for errors, calls in (([missing], 0), ([process], 0), ([WAIT], 0)):
+        assert judged({**failed, "errors": errors, "calls": calls}, {**GOOD, "errors": errors},
+                      {**broken, "graph_breaks": []}) == [False, False, False]
+
+
+def test_no_link_or_local_path_is_left_in_a_recorded_text(study):
+    for text in ('Found from File "C:\\Users\\Some One\\env\\x.py", line 3', "at /home/someone/env/x.py", "D:/a b/c.py",
+                 "see https://example.org/Users/page now"):
+        cleaned = study.clean(text)
+        assert not any(part in cleaned for part in ("ome", "example", "a b")), cleaned
+        assert not study.CC.LOCAL_PATH.search(cleaned)
+    assert study.clean('File "C:\\x y\\z.py", line 3') == 'File "<path>", line 3'
+
+
+def test_an_error_is_recorded_with_the_one_it_replaced(study):
+    try:
+        try:
+            raise ValueError("the wait\nsecond line\nthird line")
+        finally:
+            raise RuntimeError("the capture")
+    except RuntimeError as error:
+        chain = study.error_chain(error)
+    assert chain == [{"type": "RuntimeError", "message": "the capture"},
+                     {"type": "ValueError", "message": "the wait\nsecond line"}]
+
+
+def test_a_setting_that_changes_the_default_route_stops_the_study(study, monkeypatch):
+    for name in ("RAGGED_POOL_CUDA_ADMISSION", "RAGGED_POOL_CUDA_FORWARD"):
+        monkeypatch.delenv("RAGGED_POOL_CUDA_ADMISSION", raising=False)
+        monkeypatch.delenv("RAGGED_POOL_CUDA_FORWARD", raising=False)
+        monkeypatch.setenv(name, "serial")
+        with pytest.raises(SystemExit, match=name):
+            study.check_setting()
+
+
+def test_a_timed_block_checks_what_its_own_replays_wrote(study):
+    case = next(item for item in study.CC.make_cases(torch.device("cuda", 0)) if item["name"] == "balanced")
+    routes = study.Routes(case)
+    _, references, expected = study.check_case(case, routes)
+    plan, meter, hold = {"warmup": 1, "rounds": 1, "samples": 3}, study.Meter(), study.Hold(torch.device("cuda", 0))
+    complete = study.time_complete(case, routes, plan, references, expected, meter)
+    card = study.time_card(case, routes, plan, references, expected, meter, hold)
+    assert set(complete) == {"A", "D", "G", "F", "C", "H", "B"} and set(card) == {"A", "D", "G"}
+    for item in (*complete.values(), *card.values()):
+        assert item["summary"]["count"] == 3 and item["summary"]["median_us"] > 0
+    # A replay that writes nothing leaves the spoiled memory, and the block says so.
+    monkey = routes.calls["G"]
+    routes.calls["G"] = lambda values, logits, offsets: routes.own._pooled
+    with pytest.raises(AssertionError):
+        study.time_complete(case, routes, plan, references, expected, meter)
+    routes.calls["G"] = monkey
+    meter.close()
 
 
 def test_a_graph_after_another_is_counted_with_it(study):
