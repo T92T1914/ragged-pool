@@ -167,6 +167,22 @@ def test_an_error_is_recorded_with_the_one_it_replaced(study):
     assert not study.CC.LOCAL_PATH.search(json.dumps(chain))
 
 
+def test_only_the_observation_changes_the_launcher_and_a_silent_child_is_an_outcome(study, monkeypatch):
+    settings = {}
+
+    def child(command, env, **_):
+        settings[command[-1]] = env.get(study.LAUNCHER_SETTING)
+        line = "" if command[-1] == "pool" else 'OUTCOME {"function": "%s", "errors": []}\n' % command[-1]
+        return study.subprocess.CompletedProcess(command, 3, stdout=line, stderr="")
+
+    monkeypatch.setenv(study.LAUNCHER_SETTING, "1")
+    monkeypatch.setattr(study.subprocess, "run", child)
+    outcomes = study.compile_outcomes()
+    assert settings == {"pool": None, "deferred": None, "composition": None, study.OTHER_LAUNCHER: "0"}
+    assert [item["function"] for item in outcomes] == [*study.OUTCOMES, study.OTHER_LAUNCHER]
+    assert outcomes[0]["errors"] == [{"type": "process", "message": "exit code 3 and no outcome"}]
+
+
 def test_a_setting_that_changes_the_default_route_stops_the_study(study, monkeypatch):
     for name in ("RAGGED_POOL_CUDA_ADMISSION", "RAGGED_POOL_CUDA_FORWARD"):
         monkeypatch.delenv("RAGGED_POOL_CUDA_ADMISSION", raising=False)

@@ -100,6 +100,9 @@ HOLD_SIDE = 2048  # one float64 product of this side keeps the card busy for sev
 TIMELINE_CASE, TIMELINE_STEPS = "full_batch_float32", 3
 OUTCOME_CASE, OUTCOME_CALLS = "balanced", 5
 OUTCOMES = ("pool", "deferred", "composition")
+# An observation without a prediction, added after a short run and before any timing. CUDA_GRAPH.md says why.
+OTHER_LAUNCHER = "composition_other_launcher"
+LAUNCHER_SETTING = "TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER"
 
 
 def model(name, groups, count, width, dtype):
@@ -494,9 +497,11 @@ def compile_outcome(name):
     device = torch.device("cuda", 0)
     case = next(item for item in CC.make_cases(device) if item["name"] == OUTCOME_CASE)
     inputs = case["cuda"][:3]
-    function = {"pool": ragged_pool, "deferred": ragged_pool_deferred, "composition": FS.composition}[name]
+    function = {"pool": ragged_pool, "deferred": ragged_pool_deferred, "composition": FS.composition,
+                OTHER_LAUNCHER: FS.composition}[name]
     compiled = torch.compile(function, mode="reduce-overhead", dynamic=False)
-    result = {"function": name, "calls": 0, "errors": []}
+    result = {"function": name, "static_launcher": torch._inductor.config.use_static_cuda_launcher,
+              "calls": 0, "errors": []}
     outputs = []
     with torch.no_grad():
         eager = function(*inputs)
@@ -557,11 +562,14 @@ def error_chain(error):
 def compile_outcomes():
     """Each function in a process of its own. A child that hangs or dies is an outcome and not the end of the run."""
     result = []
-    for name in OUTCOMES:
+    for name in (*OUTCOMES, OTHER_LAUNCHER):
         problem = None
+        environment = {key: value for key, value in os.environ.items() if key != LAUNCHER_SETTING}
+        if name == OTHER_LAUNCHER:
+            environment[LAUNCHER_SETTING] = "0"
         try:
             completed = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()), "--compile-outcome", name],
-                                       capture_output=True, text=True, timeout=300, check=False)
+                                       env=environment, capture_output=True, text=True, timeout=300, check=False)
             found = [line for line in completed.stdout.splitlines() if line.startswith("OUTCOME ")]
             if not found:
                 problem = {"type": "process", "message": f"exit code {completed.returncode} and no outcome"}
@@ -770,7 +778,7 @@ def main():
     parser.add_argument("--busy-limit", type=int, default=FS.IDLE_LIMIT,
                         help="Refuse to time when any of five utilization readings exceeds this percent")
     parser.add_argument("--model", action="store_true", help="Print the prediction table of the note and stop")
-    parser.add_argument("--compile-outcome", choices=OUTCOMES, help=argparse.SUPPRESS)
+    parser.add_argument("--compile-outcome", choices=(*OUTCOMES, OTHER_LAUNCHER), help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.model:
         return print_model()

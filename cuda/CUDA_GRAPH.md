@@ -134,6 +134,8 @@ This mode wraps the compiled function in PyTorch's own graph capture, which it c
 2. `ragged_pool_deferred` is captured without a skip.
 3. The composition breaks into two graphs at its `.item()`, and both are captured.
 
+A short run of the script on December 25, 2026, before any timing, showed the first two as predicted and the third as a miss. PyTorch 2.9.1 hands the launch of a compiled kernel to its static launcher, which turns the handle of the stream into a C `long`. On Windows a `long` has 32 bits. The default stream has the handle 0, which fits. This mode runs on a stream of its own whose handle needed 41, so the first launch stopped with an `OverflowError`. The two native calls never reach that launcher, because they hold no compiled kernel. The prediction stays as it was committed and counts as a miss. The study records one more outcome that has no prediction, the composition with `TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER=0`, which launches through Triton. In a trial of that setting the mode recorded two graphs without a skip.
+
 ### Where a miss is likely
 
 1. The 15 microseconds of a replay. If it costs 30, `G` still finishes first on the short shapes and the first floor prediction misses.
