@@ -535,7 +535,10 @@ def admission_shares(name, admission, complete):
 
 
 def default_readings(medians):
-    """Both readings of no slower in finish line 6, for one row. Neither is chosen here."""
+    """The exact reading of no slower and the one with the band, for one row.
+
+    COMPLETE_CALL.md gives both under The default. Neither is chosen here.
+    """
     p, o = round(medians["P"] * 20), round(medians["O"] * 20)
     return {"P_median_us": medians["P"], "O_median_us": medians["O"],
             "exactly": p < o, "with_band": not 10 * o < 9 * p}
@@ -546,7 +549,7 @@ EQUAL_WORK_SHAPES = ("empty_batch", "empty_groups")
 
 
 def decided_reading(name, medians):
-    """The reading of no slower that decides finish line 6, chosen before this run.
+    """The third reading of no slower, which alone decides the default and was chosen before this run.
 
     On the twelve shapes that do work P passes a row when its median is at or
     below the median of O. On the two shapes of equal work it passes when its
@@ -687,9 +690,9 @@ def run(arguments):
                         "twentieths of a microsecond",
                 "exactly": "P below O",
                 "with_band": "P passes unless O is more than 10 percent below P",
-                "decided": "the reading T chose before this run, which alone decides finish line 6: P at or below "
-                           "O on the twelve shapes that do work, and P at most 10 percent above O on empty_batch "
-                           "and empty_groups",
+                "decided": "the third reading in COMPLETE_CALL.md, chosen before this run, which alone decides the "
+                           "default: P at or below O on the twelve shapes that do work, and P at most 10 percent "
+                           "above O on empty_batch and empty_groups",
             },
         },
         "cases": [],
@@ -749,8 +752,8 @@ def run(arguments):
             "rows_passing_with_band": sum(row["with_band"] for row in rows),
             "rows_passing_decided": sum(row["passes"] for row in rows),
             "every_row_passes_decided": all(row["passes"] for row in rows),
-            "note": "Finish line 6 of the extension decides with the reading T chose before this run: P at or "
-                    "below O on the twelve shapes that do work, and P at most 10 percent above O on "
+            "note": "The third reading in COMPLETE_CALL.md, chosen before this run, alone decides the default: P at "
+                    "or below O on the twelve shapes that do work, and P at most 10 percent above O on "
                     "empty_batch and empty_groups, where both routes do the same work.",
         }
     record["elapsed_seconds"] = round(time.perf_counter() - started, 3)

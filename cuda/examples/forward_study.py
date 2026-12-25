@@ -471,7 +471,7 @@ def judge(chain, medians):
 
 
 def rule_check(case, medians):
-    """The switch item's check on one sweep row: the path the switch rule picks is no slower.
+    """The switch rule's own check on one sweep row: the path it picks is no slower.
 
     No slower means the chosen median is at most the other median, judged in whole
     twentieths of a microsecond like judge, so a tie holds.

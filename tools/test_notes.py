@@ -1,4 +1,4 @@
-"""Check that the CUDA study notes can be read without records that only their author holds.
+"""Check that the CUDA study notes and example scripts can be read without records that only their author holds.
 
 The text of a prediction is left out of the first person check, because a prediction
 keeps the wording it was committed with before the run that judged it.
@@ -9,7 +9,10 @@ import unittest
 
 
 CUDA = Path(__file__).resolve().parents[1] / "cuda"
-PRIVATE_RECORD = re.compile(r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b", re.IGNORECASE)
+PRIVATE_RECORD = re.compile(
+    r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b|\bT chose\b|\bthe switch item\b", re.IGNORECASE)
+# A line break in a script with the quotes, string prefix, backslash or comment mark around it.
+LINE_BREAK = re.compile(r"""\s*["']?\s*\\?\n\s*(?:#+\s*|[A-Za-z]{0,2}["']\s*)?""")
 FIRST_PERSON = re.compile(r"\b(?:I|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Oo]ur|[Oo]urs)\b")
 
 # Each pair is the heading a run of predictions starts at and the heading it ends before.
@@ -60,12 +63,26 @@ def found(pattern, text):
             for match in pattern.finditer(line)]
 
 
+def unwrapped(script):
+    """Return a script with every line break closed up, so a citation that wraps reads as one phrase."""
+    return LINE_BREAK.sub(" ", script)
+
+
 class StudyNoteTests(unittest.TestCase):
     def test_notes_cite_no_private_record(self):
         for name in PREDICTIONS:
             with self.subTest(note=name):
                 text = (CUDA / name).read_text(encoding="utf-8")
                 self.assertEqual(found(PRIVATE_RECORD, text), [])
+
+    def test_example_scripts_cite_no_private_record(self):
+        scripts = sorted((CUDA / "examples").glob("*.py"))
+        self.assertIn("complete_call_study.py", [script.name for script in scripts])
+        for script in scripts:
+            with self.subTest(script=script.name):
+                text = script.read_text(encoding="utf-8")
+                self.assertEqual(found(PRIVATE_RECORD, text), [])
+                self.assertEqual(PRIVATE_RECORD.findall(unwrapped(text)), [])
 
     def test_notes_keep_first_person_to_their_predictions(self):
         for name, sections in PREDICTIONS.items():
@@ -79,6 +96,17 @@ class StudyNoteTests(unittest.TestCase):
         rest = without_predictions(text, (("## Predictions", "## Limits"),), ())
         self.assertEqual(found(PRIVATE_RECORD, text), ["line 2: Decided 43"])
         self.assertEqual(found(FIRST_PERSON, rest), ["line 2: my"])
+
+    def test_a_private_record_that_wraps_in_a_script_is_reported(self):
+        for script, phrase in (
+            ('"""It decides finish\n    line 6.\n    """', "finish line"),
+            ('note = ("the reading T "\n        "chose before")', "T chose"),
+            ('note = ("the reading T"\n        rf" chose before")', "T chose"),
+            ('note = "the reading T " \\\n    "chose before"', "T chose"),
+            ("x = 1  # Allowed by Decided\n# 43 alone.", "Decided 43"),
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertEqual(PRIVATE_RECORD.findall(unwrapped(script)), [phrase])
 
 
 if __name__ == "__main__":
