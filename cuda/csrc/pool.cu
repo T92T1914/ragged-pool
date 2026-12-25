@@ -151,15 +151,24 @@ constexpr int64_t kParallelAdmission = 1;
 
 // RAGGED_POOL_CUDA_ADMISSION is read once, when the library loads. Unset selects the
 // parallel check, the default since the complete call study in COMPLETE_CALL.md.
+// deferred is the parallel check too. It changes only when pool reads the code,
+// see deferred_admission.
 const std::string kAdmissionChoice = [] {
   const char* choice = std::getenv("RAGGED_POOL_CUDA_ADMISSION");
   return std::string(choice == nullptr ? "" : choice);
 }();
 
+// With deferred, pool launches the guarded kernel before it reads the code of
+// the check. Every other operation, and pool with another kernel, reads the
+// code first as with parallel.
+bool deferred_admission() { return kAdmissionChoice == "deferred"; }
+
 int64_t public_admission() {
-  if (kAdmissionChoice.empty() || kAdmissionChoice == "parallel") return kParallelAdmission;
+  if (kAdmissionChoice.empty() || kAdmissionChoice == "parallel" || deferred_admission()) {
+    return kParallelAdmission;
+  }
   TORCH_CHECK(kAdmissionChoice == "serial",
-              "RAGGED_POOL_CUDA_ADMISSION must be unset, serial or parallel");
+              "RAGGED_POOL_CUDA_ADMISSION must be unset, serial, parallel or deferred");
   return kSerialAdmission;
 }
 
@@ -181,14 +190,13 @@ int64_t prepare_parallel_admission(int64_t items, int* status, cudaStream_t stre
   return blocks;
 }
 
-void admit_contents(const at::Tensor& values, const at::Tensor& logits,
-                    const at::Tensor& offsets, const at::Tensor* grad,
-                    cudaStream_t stream, int64_t admission) {
-  check_admission_choice(admission);
-  auto status = at::empty({1}, values.options().dtype(at::kInt));
+// Launch one check that leaves its code in `code` on the card. Nothing here
+// waits on the host. pool_deferred in CUDA_GRAPH.md relies on that.
+void launch_admission(const at::Tensor& values, const at::Tensor& logits,
+                      const at::Tensor& offsets, const at::Tensor* grad, int* code,
+                      cudaStream_t stream, int64_t admission) {
   const int64_t n = values.size(0), width = values.size(1), groups = offsets.numel() - 1;
   const int64_t items = (groups + 1) + n * width + n + (grad ? groups * width : 0);
-  int* code = status.mutable_data_ptr<int>();
   AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_admission", [&] {
     const scalar_t* grad_data = grad ? grad->const_data_ptr<scalar_t>() : nullptr;
     if (admission == kParallelAdmission) {
@@ -203,14 +211,28 @@ void admit_contents(const at::Tensor& values, const at::Tensor& logits,
     }
   });
   C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
+
+// Raise the refusal a status code stands for. Every route that reads a code
+// calls this, so a refused input gives the same message on all of them.
+void refuse_invalid(int invalid) {
+  TORCH_CHECK(!(invalid & 1), "offsets must start at zero, end at N, stay in [0,N] and be nondecreasing");
+  TORCH_CHECK(!(invalid & 6), "values/logits must be finite and within [-1000,1000]");
+  TORCH_CHECK(!(invalid & 8), "grad_output must be finite and within [-1000,1000]");
+}
+
+void admit_contents(const at::Tensor& values, const at::Tensor& logits,
+                    const at::Tensor& offsets, const at::Tensor* grad,
+                    cudaStream_t stream, int64_t admission) {
+  check_admission_choice(admission);
+  auto status = at::empty({1}, values.options().dtype(at::kInt));
+  launch_admission(values, logits, offsets, grad, status.mutable_data_ptr<int>(), stream, admission);
   int invalid = 0;
   // An explicit four-byte device-to-host transfer synchronizes this stream.
   // Keep status alive until the copy completes. Indexing is admitted only after.
   c10::cuda::memcpy_and_sync(&invalid, status.const_data_ptr<int>(), sizeof(invalid),
                             cudaMemcpyDeviceToHost, stream);
-  TORCH_CHECK(!(invalid & 1), "offsets must start at zero, end at N, stay in [0,N] and be nondecreasing");
-  TORCH_CHECK(!(invalid & 6), "values/logits must be finite and within [-1000,1000]");
-  TORCH_CHECK(!(invalid & 8), "grad_output must be finite and within [-1000,1000]");
+  refuse_invalid(invalid);
 }
 
 void admit_contents(const at::Tensor& values, const at::Tensor& logits,
@@ -518,6 +540,36 @@ __global__ void __launch_bounds__(kAdaptiveThreads) pool_forward_adaptive(
   const int64_t start = offsets[group], length = offsets[group + 1] - start;
   if (length == 0) return;  // The host already zeroed this row.
   scalar_t* row = output + group * width;
+  if (length <= switch_length) {
+    if (threadIdx.x >= 32) return;
+    pool_group_warp(values, logits, start, length, width, shared, row);
+  } else {
+    pool_group_block(values, logits, start, length, width, shared, shared + capacity, row);
+  }
+}
+
+// pool_forward_adaptive for a caller that has not read the code of the check.
+// The check ran before it on the same stream. Any code but 0 means that the
+// offsets may point anywhere, so no block reads one, and every row becomes NaN
+// so that a refused batch cannot pass for a result. The kernel writes the
+// zeros of an empty group too, so each launch writes the whole output and a
+// replayed launch leaves nothing of the one before it.
+template <typename scalar_t>
+__global__ void __launch_bounds__(kAdaptiveThreads) pool_forward_adaptive_guarded(
+    const scalar_t* values, const scalar_t* logits, const int64_t* offsets,
+    int64_t width, int64_t capacity, int64_t switch_length, const int* status,
+    scalar_t* output) {
+  extern __shared__ double shared[];
+  const int64_t group = blockIdx.x;
+  scalar_t* row = output + group * width;
+  const bool refused = *status != 0;
+  const int64_t start = refused ? 0 : offsets[group];
+  const int64_t length = refused ? 0 : offsets[group + 1] - start;
+  if (length == 0) {
+    const scalar_t fill = refused ? static_cast<scalar_t>(CUDART_NAN) : scalar_t(0);
+    for (int64_t d = threadIdx.x; d < width; d += kAdaptiveThreads) row[d] = fill;
+    return;
+  }
   if (length <= switch_length) {
     if (threadIdx.x >= 32) return;
     pool_group_warp(values, logits, start, length, width, shared, row);
@@ -836,10 +888,60 @@ at::Tensor triton_forward(const at::Tensor& values, const at::Tensor& logits,
       .call(values, logits, offsets);
 }
 
+// The route from CUDA_GRAPH.md. It returns the output and the code of the check
+// and never waits on the host, so a CUDA graph can capture it. The caller reads
+// the code with _raise_for_status.
+std::tuple<at::Tensor, at::Tensor> deferred_forward_cuda(
+    const at::Tensor& values, const at::Tensor& logits, const at::Tensor& offsets) {
+  check_metadata(values, logits, offsets);
+  const c10::cuda::CUDAGuard guard(values.device());
+  const auto stream = c10::cuda::getCurrentCUDAStream(values.get_device()).stream();
+  const int64_t groups = offsets.numel() - 1, width = values.size(1);
+  auto status = at::empty({1}, values.options().dtype(at::kInt));
+  launch_admission(values, logits, offsets, nullptr, status.mutable_data_ptr<int>(), stream,
+                   kParallelAdmission);
+  auto output = at::empty({groups, width}, values.options());
+  if (groups == 0) return {output, status};
+  AT_DISPATCH_FLOATING_TYPES(values.scalar_type(), "ragged_cuda_deferred_forward", [&] {
+    // The shared memory of launch_forward.
+    const int64_t capacity = values.size(0);
+    const size_t bytes = static_cast<size_t>(capacity + kAdaptiveWarps * width) * sizeof(double);
+    pool_forward_adaptive_guarded<scalar_t><<<groups, kAdaptiveThreads, bytes, stream>>>(
+        values.const_data_ptr<scalar_t>(), logits.const_data_ptr<scalar_t>(),
+        offsets.const_data_ptr<int64_t>(), width, capacity, switch_length_for_width(width),
+        status.const_data_ptr<int>(), output.mutable_data_ptr<scalar_t>());
+  });
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+  return {output, status};
+}
+
+// The one host wait of the deferred route. It copies the four bytes on the
+// current stream and raises what the default route raises for that code.
+void raise_for_status_cuda(const at::Tensor& status) {
+  TORCH_CHECK(status.is_cuda() && status.layout() == at::kStrided &&
+              status.scalar_type() == at::kInt && status.numel() == 1,
+              "status must be the one int32 entry pool_deferred returned on its CUDA device");
+  const c10::cuda::CUDAGuard guard(status.device());
+  const auto stream = c10::cuda::getCurrentCUDAStream(status.get_device()).stream();
+  int invalid = 0;
+  c10::cuda::memcpy_and_sync(&invalid, status.const_data_ptr<int>(), sizeof(invalid),
+                            cudaMemcpyDeviceToHost, stream);
+  // Capture runs no kernel, so before the first replay the entry holds whatever
+  // the memory held.
+  TORCH_CHECK((invalid & ~15) == 0,
+              "status holds no code of the check. Replay a captured call before reading its status");
+  refuse_invalid(invalid);
+}
+
 at::Tensor forward_cuda(const at::Tensor& values, const at::Tensor& logits,
                         const at::Tensor& offsets) {
   const int64_t kernel = public_forward_kernel();
   if (kernel == kTritonForward) return triton_forward(values, logits, offsets);
+  if (kernel == kAdaptiveForward && deferred_admission()) {
+    const auto [output, status] = deferred_forward_cuda(values, logits, offsets);
+    raise_for_status_cuda(status);
+    return output;
+  }
   const int64_t admission = public_admission();
   return routed_forward(values, logits, offsets, admission, kernel);
 }
@@ -1181,6 +1283,8 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> double_backward_cuda(
 
 TORCH_LIBRARY(ragged_pool_cuda, library) {
   library.def("pool(Tensor values, Tensor logits, Tensor offsets) -> Tensor");
+  library.def("pool_deferred(Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor)");
+  library.def("_raise_for_status(Tensor status) -> ()");
   library.def("_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor)");
   library.def("_jvp(Tensor values, Tensor logits, Tensor offsets, Tensor dvalues, Tensor dlogits) -> Tensor");
   library.def("_double_backward(Tensor grad_grad_values, Tensor grad_grad_logits, Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor, Tensor)");
@@ -1193,6 +1297,8 @@ TORCH_LIBRARY(ragged_pool_cuda, library) {
 }
 TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("pool", forward_cuda);
+  library.impl("pool_deferred", deferred_forward_cuda);
+  library.impl("_raise_for_status", raise_for_status_cuda);
   library.impl("_backward", backward_cuda);
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
@@ -1207,6 +1313,8 @@ TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
 // Backward intentionally resolves only its admitted logical upstream gradient.
 TORCH_LIBRARY_IMPL(ragged_pool_cuda, Negative, library) {
   library.impl("pool", forward_cuda);
+  library.impl("pool_deferred", deferred_forward_cuda);
+  library.impl("_raise_for_status", raise_for_status_cuda);
   library.impl("_backward", backward_cuda);
   library.impl("_jvp", jvp_cuda);
   library.impl("_double_backward", double_backward_cuda);
