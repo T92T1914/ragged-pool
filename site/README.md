@@ -13,6 +13,9 @@ python tools/build_site.py
 python tools/build_site.py --check-built
 ```
 
+The first command reads each linked note at the revision its link names, so it
+needs a clone with the full Git history.
+
 The builder publishes exactly the three maintained site files and two existing
 Obscur PNGs, plus a source/asset record. It does not copy the package, environment,
 private data or arbitrary repository contents. It imports no PyTorch/native code.
