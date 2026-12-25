@@ -10,6 +10,13 @@ def _fake_pool(values, logits, offsets):
     return values.new_empty((offsets.shape[0] - 1, values.shape[1]))
 
 
+@torch.library.register_fake("ragged_pool_cuda::pool_deferred")
+def _fake_pool_deferred(values, logits, offsets):
+    check_metadata(values, logits, offsets)
+    return (values.new_empty((offsets.shape[0] - 1, values.shape[1])),
+            offsets.new_empty((1,), dtype=torch.int32))
+
+
 @torch.library.register_fake("ragged_pool_cuda::_admitted_output")
 def _fake_admitted_output(values, logits, offsets):
     check_metadata(values, logits, offsets)
@@ -64,6 +71,17 @@ def _backward(ctx, grad_output):
     return grad_values, grad_logits, None
 
 
+def _setup_deferred_context(ctx, inputs, output):
+    _setup_context(ctx, inputs, output)
+    ctx.mark_non_differentiable(output[1])
+
+
+def _deferred_backward(ctx, grad_output, _):
+    # The native backward checks the saved inputs again and waits for the answer,
+    # so a refused batch gives no gradient even when nobody read its status.
+    return _backward(ctx, grad_output)
+
+
 def _reject_second_order(ctx, *grads):
     raise RuntimeError("ragged-pool-cuda supports first-order reverse differentiation only; second derivatives are not supported")
 
@@ -77,6 +95,8 @@ def _reject_third_order(ctx, *grads):
 
 
 torch.library.register_autograd("ragged_pool_cuda::pool", _backward, setup_context=_setup_context)
+torch.library.register_autograd("ragged_pool_cuda::pool_deferred", _deferred_backward,
+                                setup_context=_setup_deferred_context)
 torch.library.register_autograd("ragged_pool_cuda::_backward", _reject_second_order)
 torch.library.register_autograd("ragged_pool_cuda::_jvp", _reject_jvp_reverse)
 torch.library.register_autograd("ragged_pool_cuda::_double_backward", _reject_third_order)

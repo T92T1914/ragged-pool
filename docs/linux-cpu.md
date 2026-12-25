@@ -31,7 +31,7 @@ The archive includes the Python and C++ implementation, tests and their helpers,
 
 `tools/test_cuda_sdist.py` builds the CUDA companion's source distribution the same way from a copy of `cuda` without `setup.py`, which needs the CUDA build of torch, and fails when any record under `cuda/evidence` is missing from it.
 
-`tools/test_notes.py` reads `cuda/COMPLETE_CALL.md`, `cuda/FORWARD_KERNEL.md` and the scripts under `cuda/examples` and fails when any of them cites a private record. It also fails when either note speaks in first person outside its predictions, whose wording stays as it was committed.
+`tools/test_notes.py` reads `cuda/COMPLETE_CALL.md`, `cuda/FORWARD_KERNEL.md`, `cuda/CUDA_GRAPH.md` and the scripts under `cuda/examples` and fails when any of them cites a private record. It also fails when a note speaks in first person outside its predictions, whose wording stays as it was committed.
 
 ## Installed acceptance
 

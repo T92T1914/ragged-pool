@@ -26,6 +26,7 @@ PREDICTIONS = {
         ("### Predictions for the switch", "### Limits of the switch"),
         ("### Predictions for the narrow rule", "### Limits of the narrow rule"),
     ),
+    "CUDA_GRAPH.md": (),  # Its predictions are in the third person.
 }
 # Predictions that stand in a sentence outside those sections.
 PREDICTED_SENTENCES = {
@@ -40,6 +41,7 @@ PREDICTED_SENTENCES = {
         "The single thread admission scan stays as it is, and I expect the study to show it as the largest "
         "cost of a complete call on most shapes.",
     ),
+    "CUDA_GRAPH.md": (),
 }
 
 
