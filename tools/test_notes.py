@@ -11,8 +11,8 @@ import unittest
 CUDA = Path(__file__).resolve().parents[1] / "cuda"
 PRIVATE_RECORD = re.compile(
     r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b|\bT chose\b|\bthe switch item\b", re.IGNORECASE)
-# A line break in a script with the quotes or the comment mark around it.
-LINE_BREAK = re.compile(r"""\s*["']?\s*\n\s*(?:#+\s*|f?["'])?""")
+# A line break in a script with the quotes, string prefix, backslash or comment mark around it.
+LINE_BREAK = re.compile(r"""\s*["']?\s*\\?\n\s*(?:#+\s*|[A-Za-z]{0,2}["']\s*)?""")
 FIRST_PERSON = re.compile(r"\b(?:I|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Oo]ur|[Oo]urs)\b")
 
 # Each pair is the heading a run of predictions starts at and the heading it ends before.
@@ -101,6 +101,8 @@ class StudyNoteTests(unittest.TestCase):
         for script, phrase in (
             ('"""It decides finish\n    line 6.\n    """', "finish line"),
             ('note = ("the reading T "\n        "chose before")', "T chose"),
+            ('note = ("the reading T"\n        rf" chose before")', "T chose"),
+            ('note = "the reading T " \\\n    "chose before"', "T chose"),
             ("x = 1  # Allowed by Decided\n# 43 alone.", "Decided 43"),
         ):
             with self.subTest(phrase=phrase):
