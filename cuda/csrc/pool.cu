@@ -373,10 +373,16 @@ __device__ void accumulate_slots(const scalar_t* values, const double* weights,
   for (int64_t i = first_slot; i < length; i += slot_stride) {
     const double weight = weights[i];
     const scalar_t* row = values + (start + i) * width;
+    // The four loads come before the arithmetic, so a lane waits for memory once per row.
+    double item[4] = {0.0, 0.0, 0.0, 0.0};
 #pragma unroll
     for (int c = 0; c < 4; ++c) {
       const int64_t d = column + static_cast<int64_t>(c) * lanes;
-      if (d < width) partial[c] += weight * static_cast<double>(row[d]);
+      if (d < width) item[c] = static_cast<double>(row[d]);
+    }
+#pragma unroll
+    for (int c = 0; c < 4; ++c) {
+      if (column + static_cast<int64_t>(c) * lanes < width) partial[c] += weight * item[c];
     }
   }
 #pragma unroll
