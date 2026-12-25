@@ -5,6 +5,7 @@ holds the chains its model gives, that every captured route follows changed inpu
 that the readings of the record are judged as the note says. They make no speed claim.
 """
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -120,7 +121,8 @@ def test_the_floor_predictions_are_judged_at_their_bounds(study):
 
 GOOD = {"calls": 5, "errors": [], "cudagraph_skips": 0, "graphs_recorded": 1, "every_output_matches_eager": True}
 WAIT = {"type": "AcceleratorError", "message": "CUDA error: operation not permitted when stream is capturing"}
-BREAK = "Unsupported Tensor.item() call with capture_scalar_outputs=False"
+AFTER = {"type": "AcceleratorError", "message": "CUDA error: operation failed due to a previous error during capture"}
+BREAKS = ["torch.* op returned non-Tensor", "Unsupported Tensor.item() call with capture_scalar_outputs=False"]
 
 
 def test_the_outcomes_of_reduce_overhead_are_judged_as_the_note_words_them(study):
@@ -130,35 +132,38 @@ def test_the_outcomes_of_reduce_overhead_are_judged_as_the_note_words_them(study
         return [item["held"] for item in study.outcome_predictions(outcomes)]
 
     failed = {"calls": 1, "errors": [WAIT], "cudagraph_skips": 0, "graphs_recorded": 0}
-    broken = {**GOOD, "graphs_recorded": 2, "graph_breaks": [BREAK]}
+    broken = {**GOOD, "graphs_recorded": 2, "graph_breaks": BREAKS}
     assert judged(failed, GOOD, broken) == [True, True, True]
+    assert judged({**failed, "errors": [AFTER, WAIT]}, GOOD, {**broken, "graph_breaks": BREAKS[1:]}) == [True, True, True]
     assert judged(GOOD, {**GOOD, "cudagraph_skips": 1}, GOOD) == [False, False, False]
     missing = {"type": "BackendCompilerFailed", "message": "backend='inductor' raised:\nTritonMissing: triton not installed"}
     process = {"type": "process", "message": "exit code 1 and no outcome"}
-    for errors, calls in (([missing], 0), ([process], 0), ([WAIT], 0)):
+    for errors, calls in (([missing], 0), ([process], 0), ([WAIT], 0), ([AFTER], 1)):
         assert judged({**failed, "errors": errors, "calls": calls}, {**GOOD, "errors": errors},
                       {**broken, "graph_breaks": []}) == [False, False, False]
 
 
 def test_no_link_or_local_path_is_left_in_a_recorded_text(study):
     for text in ('Found from File "C:\\Users\\Some One\\env\\x.py", line 3', "at /home/someone/env/x.py", "D:/a b/c.py",
-                 "see https://example.org/Users/page now"):
+                 "see https://example.org/Users/page now", "\\\\server\\share\\Some One\\x.py", "C:\\Users\\O'Someone\\x.py",
+                 "file:///C:/Users/Some One/x.py", "/tmp/torchinductor_someone/x.py", 'label:"x"', "label:\n\tx"):
         cleaned = study.clean(text)
-        assert not any(part in cleaned for part in ("ome", "example", "a b")), cleaned
-        assert not study.CC.LOCAL_PATH.search(cleaned)
-    assert study.clean('File "C:\\x y\\z.py", line 3') == 'File "<path>", line 3'
+        assert not any(part in cleaned for part in ("ome", "example", "a b", "server", "One")), cleaned
+        assert not study.CC.LOCAL_PATH.search(json.dumps(cleaned))
+    assert study.clean('File "C:\\x y\\z.py", line 3') == "File '<path>', line 3"
 
 
 def test_an_error_is_recorded_with_the_one_it_replaced(study):
     try:
         try:
-            raise ValueError("the wait\nsecond line\nthird line")
+            raise ValueError("backend='inductor' raised:\nthe wait\nthird line")
         finally:
             raise RuntimeError("the capture")
     except RuntimeError as error:
         chain = study.error_chain(error)
     assert chain == [{"type": "RuntimeError", "message": "the capture"},
-                     {"type": "ValueError", "message": "the wait\nsecond line"}]
+                     {"type": "ValueError", "message": "backend='inductor' raised: the wait"}]
+    assert not study.CC.LOCAL_PATH.search(json.dumps(chain))
 
 
 def test_a_setting_that_changes_the_default_route_stops_the_study(study, monkeypatch):

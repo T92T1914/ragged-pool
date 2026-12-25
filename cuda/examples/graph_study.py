@@ -529,9 +529,13 @@ def count_graphs(nodes_by_function):
 
 
 def clean(text):
-    """The text without links and local paths. A path goes up to its closing quote or the end of the line."""
-    text = re.sub(r"\w+://\S*", "<link>", text)
-    return re.sub(r"""(?:[A-Za-z]:[\\/]|/home/|/Users/)[^"'\n]*""", "<path>", text)
+    """One line without links, local paths or double quotes. A path goes up to its closing quote or the end.
+
+    The double quotes go because the check of the finished record would read a letter, a colon
+    and an escaped quote as the start of a path.
+    """
+    text = re.sub(r"\b(?!file:)\w+://[^\s\"]*", "<link>", " ".join(text.split()))
+    return re.sub(r"""(?:file:/*|[A-Za-z]:[\\/]|\\\\|/home/|/Users/|/tmp/)[^"]*""", "<path>", text).replace('"', "'")
 
 
 def error_chain(error):
@@ -544,7 +548,7 @@ def error_chain(error):
     while error is not None and id(error) not in seen:
         seen.add(id(error))
         lines = [line.strip() for line in str(error).splitlines() if line.strip()]
-        chain.append({"type": type(error).__name__, "message": clean("\n".join(lines[:2]))})
+        chain.append({"type": type(error).__name__, "message": " ".join(clean(line) for line in lines[:2])})
         error = error.__cause__ or error.__context__
     return chain
 
@@ -622,15 +626,17 @@ def outcome_predictions(outcomes):
 
     pool, composition = found["pool"], found["composition"]
     # The first call only runs the function, so a recording that fails does so in a later call.
-    wait = any("CUDA error" in item["message"] and "captur" in item["message"] for item in pool["errors"])
-    breaks = composition.get("graph_breaks", [])
+    # Leaving a failed capture raises an error of its own, and that one does not name the wait.
+    wait = any("not permitted when stream is capturing" in item["message"] for item in pool["errors"])
+    # check_metadata can break the function too, before anything a graph would hold.
+    breaks = sum("item()" in item for item in composition.get("graph_breaks", []))
     return [
         {"predicted": "The mode tries to record pool, and the recording fails with a CUDA error about the wait",
          "held": pool["calls"] >= 1 and not pool.get("cudagraph_skips") and wait},
         {"predicted": "ragged_pool_deferred is captured without a skip", "held": captured(found["deferred"])},
         {"predicted": "The composition breaks into two graphs at its .item() and both are captured",
          "held": captured(composition) and composition["graphs_recorded"] == 2
-                 and len(breaks) == 1 and "item()" in breaks[0]},
+                 and breaks == 1},
     ]
 
 
@@ -714,6 +720,8 @@ def run(arguments):
     checks = {case["name"]: check_case(case, routes[case["name"]]) for case in cases}  # Before any timing.
     # These need no quiet card, and a problem in them shows before the timing and not after it.
     record["reduce_overhead"] = {"case": OUTCOME_CASE, "calls": OUTCOME_CALLS, "outcomes": compile_outcomes()}
+    if CC.LOCAL_PATH.search(json.dumps(record["reduce_overhead"])):
+        raise AssertionError("An outcome still holds a local path")
     hold = Hold(device)
     for case in cases:
         name = case["name"]
