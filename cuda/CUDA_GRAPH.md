@@ -130,11 +130,11 @@ Three more predictions concern the floor.
 
 This mode wraps the compiled function in PyTorch's own graph capture, which it calls [CUDAGraph Trees](https://docs.pytorch.org/docs/2.9/torch.compiler_cudagraph_trees.html). It splits a function around an operation it knows it cannot capture, or skips the function, and logs the reason when it skips. A custom operation can carry a tag that says so, and none of the companion's does. Three outcomes are predicted from reading the installed torch 2.9.1, and nothing was run.
 
-1. The default `pool` is one opaque operation without that tag. The mode tries to record it, and the recording fails with a CUDA error about the wait.
+1. The default `pool` is one opaque operation without that tag. The mode does not skip it, tries to record it, and the recording fails with a CUDA error about the wait.
 2. `ragged_pool_deferred` is captured without a skip.
 3. The composition breaks into two graphs at its `.item()`, and both are captured.
 
-A short run of the script on December 25, 2026, before any timing, showed the first two as predicted and the third as a miss. PyTorch 2.9.1 hands the launch of a compiled kernel to its static launcher, which turns the handle of the stream into a C `long`. On Windows a `long` has 32 bits. The default stream has the handle 0, which fits. This mode runs on a stream of its own whose handle needed 41, so the first launch stopped with an `OverflowError`. The two native calls never reach that launcher, because they hold no compiled kernel. The prediction stays as it was committed and counts as a miss. The study records one more outcome that has no prediction, the composition with `TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER=0`, which launches through Triton. In a trial of that setting the mode recorded two graphs without a skip.
+A trial run of the script on December 25, 2026, with ten samples per route and shape, whose times are not part of the study, showed the first two as predicted and the third as a miss. By default PyTorch 2.9.1 hands the launch of a compiled kernel to its static launcher, which turns the handle of the stream into a C `long`. On Windows a `long` has 32 bits. The default stream has the handle 0, which fits. This mode runs on a stream of its own whose handle needed 41 bits, so the first launch stopped with an `OverflowError`. The two native calls never reach that launcher, because they hold no compiled kernel. The prediction stays as it was committed and counts as a miss. The study records one more outcome that has no prediction, the composition with `TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER=0`, which launches through Triton. In a trial of that setting the mode recorded two graphs without a skip.
 
 ### Where a miss is likely
 

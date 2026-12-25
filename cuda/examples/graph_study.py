@@ -100,7 +100,7 @@ HOLD_SIDE = 2048  # one float64 product of this side keeps the card busy for sev
 TIMELINE_CASE, TIMELINE_STEPS = "full_batch_float32", 3
 OUTCOME_CASE, OUTCOME_CALLS = "balanced", 5
 OUTCOMES = ("pool", "deferred", "composition")
-# An observation without a prediction, added after a short run and before any timing. CUDA_GRAPH.md says why.
+# An observation without a prediction, added after a trial run and before the study. CUDA_GRAPH.md says why.
 OTHER_LAUNCHER = "composition_other_launcher"
 LAUNCHER_SETTING = "TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER"
 
