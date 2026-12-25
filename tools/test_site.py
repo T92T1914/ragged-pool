@@ -85,6 +85,35 @@ class StaticPageTests(unittest.TestCase):
                 self.assertIn(statement, text)
         self.assertIn(f"/{STUDY}/cuda/COMPLETE_CALL.md", section)
 
+    def test_triton_sentences_match_their_record(self):
+        evidence = ROOT / "cuda/evidence"
+        record = json.loads((evidence / "triton-kernel-study-windows-sm89-20261224.json").read_text(encoding="utf-8"))
+        earlier = json.loads((evidence / "complete-call-study-windows-sm89-20261215.json").read_text(encoding="utf-8"))
+        section = self.page.split('<section id="cuda-study"')[1].split("</section>")[0]
+        text = " ".join(section.split())
+        self.assertTrue(record["date"].startswith("2026-12-24"))
+        self.assertIn("NVIDIA GeForce RTX 4090", record["environment"]["driver"])
+        keys = ("name", "B", "N", "D", "dtype", "data_sha256")
+        shapes = [[tuple(case[key] for key in keys) for case in study["cases"]] for study in (record, earlier)]
+        self.assertEqual(shapes[0], shapes[1])
+        self.assertEqual(len(record["cases"]), 14)
+        held, total = record["predictions_held"], record["predictions_total"]
+        self.assertIn(f"Of {total} predictions committed before that run, {held} held and {total - held} missed.", text)
+        medians = {case["name"]: [case["complete_call"][route]["summary"]["median_us"] for route in "TA"]
+                   for case in record["cases"]}
+        change = {name: 100 * (triton / default - 1) for name, (triton, default) in medians.items()}
+        lower = sorted(-percent for percent in change.values() if percent < 0)
+        higher = sorted(percent for percent in change.values() if percent > 0)
+        self.assertEqual((len(lower), len(higher)), (2, 12))
+        self.assertIn("A complete call with the Triton kernel had a lower median than one with the default kernel "
+                      f"on two shapes, by {lower[0]:.0f} and {lower[1]:.0f} percent, and a higher one on the other "
+                      f"twelve, by {higher[0]:.0f} to {higher[-1]:.0f} percent, so the default stays.", text)
+        for statement in ("December 24, 2026", "same fourteen shapes", "on one RTX 4090",
+                          "one card in one machine and not a general speed claim"):
+            with self.subTest(statement=statement):
+                self.assertIn(statement, text)
+        self.assertIn(f"/{STUDY}/cuda/TRITON_KERNEL.md", section)
+
     def test_linked_notes_cite_no_private_record_at_their_pinned_revision(self):
         # A pinned link keeps showing the old text after a note changes, so read what it opens.
         links = sorted(set(re.findall(re.escape(BLOB) + r"/([0-9a-f]{40})/([^\"#]+\.md)", self.page)))
