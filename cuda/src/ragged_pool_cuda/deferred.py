@@ -25,6 +25,8 @@ def raise_for_status(status):
     """Wait for the current stream and raise the error ragged_pool raises for these contents.
 
     Call it on the stream the pooling ran on, outside any capture. For a captured
-    call that is the stream current at the replay.
+    call that is the stream current at the replay. A status means nothing between a
+    capture and its first replay, because a capture runs no kernel. The entry then
+    holds what the memory held, and only some of those values are refused here.
     """
     torch.ops.ragged_pool_cuda._raise_for_status.default(status)

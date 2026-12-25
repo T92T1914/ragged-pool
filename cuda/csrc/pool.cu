@@ -927,7 +927,7 @@ void raise_for_status_cuda(const at::Tensor& status) {
   c10::cuda::memcpy_and_sync(&invalid, status.const_data_ptr<int>(), sizeof(invalid),
                             cudaMemcpyDeviceToHost, stream);
   // Capture runs no kernel, so before the first replay the entry holds whatever
-  // the memory held.
+  // the memory held. This finds the values that cannot be a code and no others.
   TORCH_CHECK((invalid & ~15) == 0,
               "status holds no code of the check. Replay a captured call before reading its status");
   refuse_invalid(invalid);

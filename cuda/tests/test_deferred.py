@@ -5,6 +5,7 @@ default route, every refused batch must raise the default route's error at the
 first read of its status, and no call may wait on the host, because a CUDA graph
 cannot capture a wait. These tests make no speed claim.
 """
+import importlib.util
 import os
 import subprocess
 import sys
@@ -133,12 +134,13 @@ def test_every_kind_of_group_gives_the_bytes_of_the_default_route(dtype, width):
     assert same_bytes(pooled, default_route(values, logits, offsets))
 
 
-# The bad offset lists of test_cuda.py, with values for six items of width 3. Three of them
-# hold an entry that would lie far outside the values if a kernel used it.
+# The bad offset lists of test_cuda.py, with values for six items of width 3. The last two hold an
+# entry far outside the values. The rows of NaN show that the guard ran, since a kernel that took
+# these offsets would leave numbers or zeros in some row.
 @pytest.mark.parametrize("bad_offsets", ((1, 2, 6), (0, 2, 5), (0, 3, 2, 6), (0, -1, 6),
                                          (0, 7, 6), (0, -(2**63), 6), (0, 2**63 - 1, 6)))
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_bad_offsets_are_refused_at_the_first_read_and_never_index(bad_offsets, dtype):
+def test_bad_offsets_leave_only_nan_and_are_refused_at_the_first_read(bad_offsets, dtype):
     values, logits, _ = batch([2, 0, 3, 1], 3, dtype, seed=75030)
     offsets = torch.tensor(bad_offsets, dtype=torch.int64, device="cuda")
     assert_refused_like_the_default(values, logits, offsets, OFFSETS)
@@ -220,6 +222,44 @@ def test_a_replay_with_bad_offsets_raises_the_default_error_at_the_first_read(ba
     assert same_bytes(pooled, default_route(values, logits, offsets))
 
 
+@pytest.mark.parametrize("width", (16, 128))  # Checks of 35 and 259 blocks.
+def test_a_replay_on_a_grid_of_many_blocks_forgets_the_code_before_it(width):
+    # With more than one block the check adds its bits to a code a memset cleared, so the memset
+    # has to be in the graph. A code left by a refused batch would refuse the valid one after it.
+    good = batch([32] * 128, width, torch.float32, seed=75095)
+    late = good[2].clone()
+    late[64] = late[63] - 1
+    spoiled = good[0].clone()
+    spoiled[2048, 0] = float("nan")
+    captured = Captured(*good)
+    for inputs, message in ((good, None), ((good[0], good[1], late), OFFSETS), (good, None),
+                            ((spoiled, good[1], good[2]), CONTENTS), (good, None)):
+        pooled, status = captured.replay(*inputs)
+        found = refusal(lambda: raise_for_status(status))
+        assert found == refusal(lambda: default_route(*inputs))
+        if message is None:
+            assert found is None and same_bytes(pooled, default_route(*inputs))
+        else:
+            assert message in found[1] and bool(torch.isnan(pooled).all())
+
+
+def test_a_replay_and_its_status_work_on_a_stream_of_the_callers():
+    good = batch([32] * 128, 128, torch.float32, seed=75097)
+    bad = (good[0].clone(), good[1], good[2])
+    bad[0][4095, 127] = float("inf")
+    captured, stream = Captured(*good), torch.cuda.Stream()
+    torch.cuda.synchronize()
+    with torch.cuda.stream(stream):
+        for _ in range(3):
+            _, status = captured.replay(*bad)
+            with pytest.raises(RuntimeError, match="values/logits must be finite"):
+                raise_for_status(status)
+            pooled, status = captured.replay(*good)
+            raise_for_status(status)
+        stream.synchronize()
+    assert same_bytes(pooled, default_route(*good))
+
+
 def test_a_status_collected_inside_the_graph_survives_later_replays():
     # Each replay writes its own status over the last one, so a caller who reads
     # only now and then collects the codes inside the captured region.
@@ -282,6 +322,11 @@ logits = torch.zeros(3).cuda()
 offsets = torch.tensor([0, 3]).cuda()
 call = torch.ops.ragged_pool_cuda._route_forward.default
 call(values, logits, offsets, 1, 1)
+deferred = torch.ops.ragged_pool_cuda.pool_deferred.default
+deferred(values, logits, offsets)
+with torch.cuda.graph(torch.cuda.CUDAGraph()):
+    deferred(values, logits, offsets)
+print("control captured")
 try:
     with torch.cuda.graph(torch.cuda.CUDAGraph()):
         call(values, logits, offsets, 1, 1)
@@ -297,7 +342,8 @@ def test_the_default_route_cannot_be_captured():
     completed = subprocess.run([sys.executable, "-I", "-c", DEFAULT_CAPTURE], capture_output=True, text=True,
                                timeout=300, check=False)
     assert completed.returncode == 0, completed.stderr
-    assert completed.stdout.strip().splitlines()[-1].startswith("refused"), completed.stdout
+    control, outcome = completed.stdout.strip().splitlines()[-2:]
+    assert control == "control captured" and outcome.startswith("refused"), completed.stdout
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -394,8 +440,11 @@ print(guarded, adaptive - guarded, count("pool_forward") - adaptive, count("vali
 # Guarded, adaptive and existing pooling kernels, parallel checks, and whether bad offsets were refused.
 @pytest.mark.parametrize("admission, forward, expected", (
     (None, None, "0 1 0 1 True"), ("parallel", None, "0 1 0 1 True"), ("deferred", None, "1 0 0 1 True"),
-    ("deferred", "adaptive", "1 0 0 1 True"), ("deferred", "existing", "0 0 1 1 True")))
+    ("deferred", "adaptive", "1 0 0 1 True"), ("deferred", "existing", "0 0 1 1 True"),
+    ("deferred", "triton", "0 0 0 1 True")))
 def test_environment_switch_selects_the_guarded_kernel_for_pool(admission, forward, expected):
+    if forward == "triton" and importlib.util.find_spec("triton") is None:
+        pytest.skip("Triton is not installed, so its kernel is not checked here")
     environment = {name: value for name, value in os.environ.items() if not name.startswith("RAGGED_POOL_CUDA_")}
     environment.update({f"RAGGED_POOL_CUDA_{name}": value
                         for name, value in (("ADMISSION", admission), ("FORWARD", forward)) if value is not None})

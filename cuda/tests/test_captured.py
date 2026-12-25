@@ -99,6 +99,20 @@ def test_padding_hides_no_bad_offset(bad_offsets):
     assert same_bytes(pooled, default_route(values, logits, good))
 
 
+def test_a_refused_batch_in_a_large_bucket_does_not_refuse_the_next_one():
+    # The check of this pool runs on 259 blocks, so its code depends on the memset in the graph.
+    good = batch([32] * 100, 128, torch.float32, seed=76250)
+    bad = (good[0], good[1], good[2].clone())
+    bad[2][50] = 3201
+    pool = CapturedPool(4096, GROUPS, 128, torch.float32)
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="offsets must start at zero"):
+            raise_for_status(pool(*bad)[1])
+        pooled, status = pool(*good)
+        raise_for_status(status)
+        assert same_bytes(pooled, default_route(*good))
+
+
 def test_what_a_larger_refused_batch_left_does_not_refuse_the_next_one():
     large = batch([30, 30], 3, torch.float32, seed=76300)
     large[0][59, 2], large[1][58] = float("nan"), float("inf")
@@ -144,6 +158,25 @@ def test_a_view_of_another_layout_is_copied_like_any_batch():
     pooled, status = pool(values.t().contiguous().t(), logits, offsets)
     raise_for_status(status)
     assert same_bytes(pooled, default_route(values, logits, offsets))
+
+
+def test_the_capture_runs_on_a_stream_of_the_pools_own_device(monkeypatch):
+    # torch's own capture stream stays on the device of the process's first capture. This machine
+    # has one card, so the test reads which stream the pool gives and cannot run a second device.
+    given, capture = [], torch.cuda.graph
+    monkeypatch.setattr(torch.cuda, "graph", lambda graph, stream=None: given.append(stream) or capture(graph, stream=stream))
+    pool = CapturedPool(64, 8, 3, torch.float32)
+    assert len(given) == 1 and given[0].device == pool.device
+
+
+def test_a_backward_pass_does_not_use_a_result_the_next_call_overwrote():
+    first, second = (batch([3, 0, 40, 1], 9, torch.float64, seed=seed) for seed in (76560, 76561))
+    pool, weight = CapturedPool(64, 8, 9, torch.float64), torch.ones(4, 9, dtype=torch.float64, device="cuda")
+    weight.requires_grad_()
+    loss = (weight * pool(*first)[0]).sum()
+    pool(*second)
+    with pytest.raises(RuntimeError, match="modified by an inplace operation"):
+        loss.backward()
 
 
 def test_what_does_not_fit_is_refused_at_the_call():

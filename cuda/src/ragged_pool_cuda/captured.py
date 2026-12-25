@@ -60,7 +60,9 @@ class CapturedPool:
             self.graph = torch.cuda.CUDAGraph()
             with torch.cuda.device(self.device):
                 ragged_pool_deferred(self.values, self.logits, self.offsets)  # Loads the kernels first.
-                with torch.cuda.graph(self.graph):
+                # torch's own capture stream is on the device of the process's first capture, and a
+                # capture there would record none of the work this device's current stream is given.
+                with torch.cuda.graph(self.graph, stream=torch.cuda.Stream(self.device)):
                     self._pooled, self.status = ragged_pool_deferred(self.values, self.logits, self.offsets)
 
     def _resize(self, count, groups):
@@ -98,6 +100,7 @@ class CapturedPool:
         if not fits(count, groups, self.items, self.groups):
             raise RuntimeError(f"{count} items in {groups} groups do not fit a captured pool of "
                                f"{self.items} items and {self.groups} groups")
+        written, self._written = self._written, max(self._written, count)  # Right even if a copy below fails.
         if (count, groups) == (self.items, self.groups):
             self.values.copy_(values)
             self.logits.copy_(logits)
@@ -107,9 +110,9 @@ class CapturedPool:
                 self._resize(count, groups)
             self.values[:count].copy_(values)
             self.logits[:count].copy_(logits)
-            if count < self._written:  # What an earlier batch left here is not padding.
-                self.values[count:self._written].zero_()
-                self.logits[count:self._written].zero_()
+            if count < written:  # What an earlier batch left here is not padding.
+                self.values[count:written].zero_()
+                self.logits[count:written].zero_()
             self.offsets[:groups + 1].copy_(offsets)
             self._write_tail(offsets[-1:], groups)
         self._written = count
@@ -120,4 +123,7 @@ class CapturedPool:
             raise RuntimeError("a captured pool computes no gradient. Use ragged_pool, or call it under torch.no_grad()")
         groups = self.load(values, logits, offsets)
         self.graph.replay()
+        # A replay writes behind autograd's back. This makes a backward pass that saved an earlier
+        # result raise instead of using the new one.
+        torch.autograd.graph.increment_version((self._pooled, self.status))
         return self._pooled if groups == self.groups else self._pooled[:groups], self.status
