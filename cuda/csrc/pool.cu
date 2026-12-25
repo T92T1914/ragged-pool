@@ -373,7 +373,7 @@ __device__ void accumulate_slots(const scalar_t* values, const double* weights,
   for (int64_t i = first_slot; i < length; i += slot_stride) {
     const double weight = weights[i];
     const scalar_t* row = values + (start + i) * width;
-    // The four loads come before the arithmetic, so a lane waits for memory once per row.
+    // The row is read before the arithmetic, so the compiler can keep a lane's loads together.
     double item[4] = {0.0, 0.0, 0.0, 0.0};
 #pragma unroll
     for (int c = 0; c < 4; ++c) {
