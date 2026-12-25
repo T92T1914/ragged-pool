@@ -531,11 +531,12 @@ def count_graphs(nodes_by_function):
 def clean(text):
     """One line without links, local paths or double quotes. A path goes up to its closing quote or the end.
 
-    The double quotes go because the check of the finished record would read a letter, a colon
-    and an escaped quote as the start of a path.
+    The check of the finished record would read a letter, a colon and an escape of JSON as the start
+    of a path, so double quotes become single ones and everything outside printable ASCII a "?".
     """
-    text = re.sub(r"\b(?!file:)\w+://[^\s\"]*", "<link>", " ".join(text.split()))
-    return re.sub(r"""(?:file:/*|[A-Za-z]:[\\/]|\\\\|/home/|/Users/|/tmp/)[^"]*""", "<path>", text).replace('"', "'")
+    text = re.sub(r"[^ -~]", "?", " ".join(text.split()))
+    text = re.sub(r"\b(?!file:)\w+://[^\s\"]*", "<link>", text)
+    return re.sub(r"""(?:\bfile:/+|[A-Za-z]:[\\/]|\\\\|/home/|/Users/|/tmp/)[^"]*""", "<path>", text).replace('"', "'")
 
 
 def error_chain(error):

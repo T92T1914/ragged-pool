@@ -146,10 +146,11 @@ def test_the_outcomes_of_reduce_overhead_are_judged_as_the_note_words_them(study
 def test_no_link_or_local_path_is_left_in_a_recorded_text(study):
     for text in ('Found from File "C:\\Users\\Some One\\env\\x.py", line 3', "at /home/someone/env/x.py", "D:/a b/c.py",
                  "see https://example.org/Users/page now", "\\\\server\\share\\Some One\\x.py", "C:\\Users\\O'Someone\\x.py",
-                 "file:///C:/Users/Some One/x.py", "/tmp/torchinductor_someone/x.py", 'label:"x"', "label:\n\tx"):
+                 "file:///C:/Users/Some One/x.py", "/tmp/torchinductor_someone/x.py", 'label:"x"', "label:\n\tx", "label:\u00e9\x07"):
         cleaned = study.clean(text)
         assert not any(part in cleaned for part in ("ome", "example", "a b", "server", "One")), cleaned
         assert not study.CC.LOCAL_PATH.search(json.dumps(cleaned))
+    assert study.clean("profile: 3, file: x, line 4") == "profile: 3, file: x, line 4"
     assert study.clean('File "C:\\x y\\z.py", line 3') == "File '<path>', line 3"
 
 
