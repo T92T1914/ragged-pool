@@ -94,7 +94,7 @@ Everything in this section is fixed before the first timing run.
 
 ## Predictions
 
-The notation and the rule are those of [FORWARD_KERNEL.md](FORWARD_KERNEL.md#predictions). `A < D` means the median of `A` is more than 10 percent below the median of `D`, and `A ≈ D` means the two are within 10 percent of the smaller one. A chain holds when every pair it implies holds. The chains come from the model's unrounded numbers, and `python examples/graph_study.py --model` prints the table again. The complete call is judged in two chains, the four native routes and the three that show what capture does for a composition. That makes 42 chains.
+The notation and the rule are those of [FORWARD_KERNEL.md](FORWARD_KERNEL.md#predictions). `A < D` means the median of `A` is more than 10 percent below the median of `D`, and `A ≈ D` means the two are within 10 percent of the smaller one. A chain holds when every pair it implies holds. The chains come from the model's unrounded numbers. The complete call is judged in two chains, the four native routes and the three that show what capture does for a composition. That makes 42 chains.
 
 | Case | Record, `A` | Model, `D` and `G` | On the card | Model of the call, `A / D / G / F` | Native routes | Model, `H / C` | Composition |
 | --- | --- | --- | --- | --- | --- | --- | --- |
