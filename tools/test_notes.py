@@ -1,4 +1,4 @@
-"""Check that the CUDA study notes can be read without records that only their author holds.
+"""Check that the CUDA study notes and example scripts can be read without records that only their author holds.
 
 The text of a prediction is left out of the first person check, because a prediction
 keeps the wording it was committed with before the run that judged it.
@@ -9,7 +9,7 @@ import unittest
 
 
 CUDA = Path(__file__).resolve().parents[1] / "cuda"
-PRIVATE_RECORD = re.compile(r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b", re.IGNORECASE)
+PRIVATE_RECORD = re.compile(r"\bDecided \d+|\bfinish line\b|\bpath step \d+|\bcharter\b|\bmy desk\b|\bT chose\b", re.IGNORECASE)
 FIRST_PERSON = re.compile(r"\b(?:I|[Mm]e|[Mm]y|[Mm]ine|[Mm]yself|[Ww]e|[Oo]ur|[Oo]urs)\b")
 
 # Each pair is the heading a run of predictions starts at and the heading it ends before.
@@ -66,6 +66,13 @@ class StudyNoteTests(unittest.TestCase):
             with self.subTest(note=name):
                 text = (CUDA / name).read_text(encoding="utf-8")
                 self.assertEqual(found(PRIVATE_RECORD, text), [])
+
+    def test_example_scripts_cite_no_private_record(self):
+        scripts = sorted((CUDA / "examples").glob("*.py"))
+        self.assertIn("complete_call_study.py", [script.name for script in scripts])
+        for script in scripts:
+            with self.subTest(script=script.name):
+                self.assertEqual(found(PRIVATE_RECORD, script.read_text(encoding="utf-8")), [])
 
     def test_notes_keep_first_person_to_their_predictions(self):
         for name, sections in PREDICTIONS.items():
