@@ -116,13 +116,23 @@ output  ≈ [[0.5, 3], [0, 0]]</code></pre>
         fourteen shapes, as predicted. There one group holds 3969 of the 4096 items, and the median step took
         1.64 milliseconds against 1.99. The new route's median was lower on the other thirteen.
         These times describe that card and those shapes and are no general speed claim.</p>
-      <a href="https://github.com/T92T1914/ragged-pool/blob/efcc8a375fc67d7a85f5c7ad34dcc40ce053b4ce/cuda/COMPLETE_CALL.md">Read the complete call study</a>
+      <a href="https://github.com/T92T1914/ragged-pool/blob/9aa62c032bb2035d070b7420e0827aa32bf87c7c/cuda/COMPLETE_CALL.md">Read the complete call study</a>
       <p>The package also has an optional forward kernel written in Triton, a language for GPU kernels, timed on
         December 24, 2026 on one RTX 4090 with the same fourteen shapes. Of 29 predictions committed before that run,
         19 held and 10 missed. A complete call with the Triton kernel had a lower median than one with the default
         kernel on two shapes, by 5 and 6 percent, and a higher one on the other twelve, by 19 to 97 percent, so the
         default stays. This too is a result for one card in one machine and not a general speed claim.</p>
-      <a href="https://github.com/T92T1914/ragged-pool/blob/efcc8a375fc67d7a85f5c7ad34dcc40ce053b4ce/cuda/TRITON_KERNEL.md">Read the Triton study</a>
+      <a href="https://github.com/T92T1914/ragged-pool/blob/9aa62c032bb2035d070b7420e0827aa32bf87c7c/cuda/TRITON_KERNEL.md">Read the Triton study</a>
+      <p>A separate forward route can be recorded as a CUDA graph, a list of work that is recorded once and then sent
+        to the card in one step. It was timed on December 26, 2026 on the same card and shapes, with a graph recorded
+        for each shape. Of 48 predictions committed before that run, 22 held and 26 missed. The replay of the graph
+        alone had a lower median than the default call on all fourteen shapes, but it needs the inputs already in the
+        graph's own buffers and leaves the result of the input check unread. With the copies of the inputs and that
+        read, a complete call took longer than the default call on twelve of the fourteen shapes, by 3 to 31 percent
+        at the median, and less time on the other two, by less than 1 and by 5 percent, so the default stays. With
+        padding into a larger graph it took longer on all seven shapes that were timed that way, by 15 to 123 percent.
+        These times describe one card in one machine and are no general speed claim.</p>
+      <a href="https://github.com/T92T1914/ragged-pool/blob/9aa62c032bb2035d070b7420e0827aa32bf87c7c/cuda/CUDA_GRAPH.md">Read the graph capture study</a>
     </section>
 
     <section id="limits" class="panel" aria-labelledby="limits-title">

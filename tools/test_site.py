@@ -114,6 +114,43 @@ class StaticPageTests(unittest.TestCase):
                 self.assertIn(statement, text)
         self.assertIn(f"/{STUDY}/cuda/TRITON_KERNEL.md", section)
 
+    def test_capture_sentences_match_their_record(self):
+        evidence = ROOT / "cuda/evidence"
+        record = json.loads((evidence / "graph-capture-study-windows-sm89-20261226.json").read_text(encoding="utf-8"))
+        earlier = json.loads((evidence / "triton-kernel-study-windows-sm89-20261224.json").read_text(encoding="utf-8"))
+        section = self.page.split('<section id="cuda-study"')[1].split("</section>")[0]
+        text = " ".join(section.split())
+        self.assertTrue(record["date"].startswith("2026-12-26"))
+        self.assertIn("NVIDIA GeForce RTX 4090", record["environment"]["driver"])
+        keys = ("name", "B", "N", "D", "dtype", "data_sha256")
+        shapes = [[tuple(case[key] for key in keys) for case in study["cases"]] for study in (record, earlier)]
+        self.assertEqual(shapes[0], shapes[1])
+        held, total = record["predictions_held"], record["predictions_total"]
+        self.assertIn(f"Of {total} predictions committed before that run, {held} held and {total - held} missed.", text)
+        medians = [[case["complete_call"][route]["summary"]["median_us"] for route in "FGA"] for case in record["cases"]]
+        change = [100 * (captured / default - 1) for captured, _, default in medians]
+        lower = sorted(-percent for percent in change if percent < 0)
+        higher = sorted(percent for percent in change if percent > 0)
+        self.assertEqual((len(lower), len(higher)), (2, 12))
+        self.assertLess(lower[0], 1)
+        self.assertIn("With the copies of the inputs and that read, a complete call took longer than the default call on "
+                      f"twelve of the fourteen shapes, by {higher[0]:.0f} to {higher[-1]:.0f} percent at the median, and "
+                      f"less time on the other two, by less than 1 and by {lower[1]:.0f} percent, so the default stays.", text)
+        self.assertTrue(all(replay < default for _, replay, default in medians))
+        padded = sorted(100 * (case["complete_call"]["B"]["summary"]["median_us"]
+                               / case["complete_call"]["A"]["summary"]["median_us"] - 1)
+                        for case in record["cases"] if "B" in case["complete_call"])
+        self.assertEqual(len(padded), 7)
+        self.assertIn("With padding into a larger graph it took longer on all seven shapes that were timed that way, by "
+                      f"{padded[0]:.0f} to {padded[-1]:.0f} percent.", text)
+        for statement in ("December 26, 2026", "same card and shapes",
+                          "The replay of the graph alone had a lower median than the default call on all fourteen shapes",
+                          "leaves the result of the input check unread",
+                          "These times describe one card in one machine and are no general speed claim"):
+            with self.subTest(statement=statement):
+                self.assertIn(statement, text)
+        self.assertIn(f"/{STUDY}/cuda/CUDA_GRAPH.md", section)
+
     def test_linked_notes_cite_no_private_record_at_their_pinned_revision(self):
         # A pinned link keeps showing the old text after a note changes, so read what it opens.
         links = sorted(set(re.findall(re.escape(BLOB) + r"/([0-9a-f]{40})/([^\"#]+\.md)", self.page)))
