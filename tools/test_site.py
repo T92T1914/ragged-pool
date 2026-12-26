@@ -122,6 +122,11 @@ class StaticPageTests(unittest.TestCase):
         text = " ".join(section.split())
         self.assertTrue(record["date"].startswith("2026-12-26"))
         self.assertIn("NVIDIA GeForce RTX 4090", record["environment"]["driver"])
+        self.assertEqual(record["environment"]["driver"], earlier["environment"]["driver"])
+        routes = record["protocol"]["routes"]
+        self.assertIn("a CapturedPool of the shape's own size, its copies, its replay and the read of the status",
+                      routes["F"])
+        self.assertIn("from static buffers that hold the batch", routes["G"])
         keys = ("name", "B", "N", "D", "dtype", "data_sha256")
         shapes = [[tuple(case[key] for key in keys) for case in study["cases"]] for study in (record, earlier)]
         self.assertEqual(shapes[0], shapes[1])
@@ -133,17 +138,22 @@ class StaticPageTests(unittest.TestCase):
         higher = sorted(percent for percent in change if percent > 0)
         self.assertEqual((len(lower), len(higher)), (2, 12))
         self.assertLess(lower[0], 1)
+        self.assertGreater(lower[1], 1)
         self.assertIn("With the copies of the inputs and that read, a complete call took longer than the default call on "
-                      f"twelve of the fourteen shapes, by {higher[0]:.0f} to {higher[-1]:.0f} percent at the median, and "
-                      f"less time on the other two, by less than 1 and by {lower[1]:.0f} percent, so the default stays.", text)
+                      f"twelve of the fourteen shapes, by {higher[0]:.0f} to {higher[-1]:.0f} percent at the median. "
+                      f"On one of the other two it took {lower[1]:.0f} percent less time, and on the last the two "
+                      "medians were within 1 percent of each other.", text)
         self.assertTrue(all(replay < default for _, replay, default in medians))
         padded = sorted(100 * (case["complete_call"]["B"]["summary"]["median_us"]
                                / case["complete_call"]["A"]["summary"]["median_us"] - 1)
                         for case in record["cases"] if "B" in case["complete_call"])
         self.assertEqual(len(padded), 7)
-        self.assertIn("With padding into a larger graph it took longer on all seven shapes that were timed that way, by "
+        self.assertIn("With a larger graph that also serves other batch sizes, a complete call took longer than the "
+                      "default call on all seven shapes timed that way, by "
                       f"{padded[0]:.0f} to {padded[-1]:.0f} percent.", text)
         for statement in ("December 26, 2026", "same card and shapes",
+                          "with a graph recorded for each shape",
+                          "it needs the inputs already in the graph's own buffers",
                           "The replay of the graph alone had a lower median than the default call on all fourteen shapes",
                           "leaves the result of the input check unread",
                           "These times describe one card in one machine and are no general speed claim"):
