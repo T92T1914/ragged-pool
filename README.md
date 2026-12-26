@@ -150,10 +150,14 @@ In its forward plus backward step the eager PyTorch composition finished first,
 as predicted, on one of the fourteen shapes, Skewed full batch. A third forward
 kernel, written in Triton, is an option and not the default. In its
 [study](cuda/TRITON_KERNEL.md#results) 19 of 29 predictions held. All 29 were
-committed, together with the cost model, before the first timing run. The
-coinstallation and cross device resume guides retain the exact 0.1.0 wheel pair
-and link immutable historical source recipes. The 0.2.0 CPU release does not
-qualify a replacement pair or expand the CPU wheel's contract.
+committed, together with the cost model, before the first timing run. A separate
+forward route can be captured in a CUDA graph. Its
+[study](cuda/CUDA_GRAPH.md#results) held 22 of 48 predictions, and the captured
+call with its copies and its status read took longer than the default call on
+twelve of the fourteen shapes. The coinstallation and cross device resume guides
+retain the exact 0.1.0 wheel pair and link immutable historical source recipes.
+The 0.2.0 CPU release does not qualify a replacement pair or expand the CPU
+wheel's contract.
 
 Compute Sanitizer ran twice on the companion's build of 295a60d, which has
 those defaults. On December 16, 2026 it reported 0 `memcheck` errors and 0
