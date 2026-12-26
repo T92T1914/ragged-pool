@@ -164,7 +164,9 @@ those defaults. On December 16, 2026 it reported 0 `memcheck` errors and 0
 `racecheck` hazards, and on December 20 it reported 0 `synccheck` errors. Three
 of the 507 tests failed under every tool in the first run, because the PyTorch
 profiler they read could not start its CUDA tracing beside a sanitizer tool.
-The second run left those three out and passed the other 504.
+The second run left those three out and passed the other 504. The loop in which
+both parallel kernels add the weighted rows was rewritten after both runs, and no
+run covers the new one.
 [Compute Sanitizer](cuda/COMPLETE_CALL.md#compute-sanitizer) in the complete
 call note names the tests and the limits. The records are under
 `cuda/evidence`, one for

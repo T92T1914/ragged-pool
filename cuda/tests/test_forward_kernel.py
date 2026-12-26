@@ -222,6 +222,41 @@ def switch_for_width(width):
     return min(4 * 32, 8 * (32 // row_lanes(width)))
 
 
+def documented_order(values, warps):
+    """One group of equal logits, added on the CPU in the order of the adaptive kernel.
+
+    Every weight is 1/L rounded once to double. A slot adds its rows from the first
+    to the last, the slots of a warp are paired by the butterfly, and the warps are
+    added in warp order. The float64 cases decide the order, because the cast to
+    float32 hides most changes of the last bits.
+    """
+    length, width = values.shape
+    slots = 32 // row_lanes(width)
+    weight, doubles = 1.0 / length, values.double()
+    sums = torch.zeros(warps * slots, width, dtype=torch.float64)
+    for first in range(0, length, warps * slots):
+        rows = weight * doubles[first:first + warps * slots]
+        sums[:len(rows)] += rows
+    sums = sums.view(warps, slots, width)
+    while sums.shape[1] > 1:
+        sums = sums[:, 0::2] + sums[:, 1::2]
+    total = sums[0, 0]
+    for warp in range(1, warps):
+        total = total + sums[warp, 0]
+    return total
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("width", (1, 2, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
+def test_every_kind_of_width_gives_the_bytes_of_the_documented_order(width, dtype):
+    for length in (1, 7, 33, 300):
+        values, _, offsets = batch([length], width, dtype, seed=72650 + width)
+        logits = torch.zeros(length, dtype=dtype, device="cuda")
+        for switch_length, warps in ((4096, 1), (0, 8)):
+            actual = study(values, logits, offsets, ADAPTIVE, switch_length)[0]
+            assert same_bytes(actual.cpu(), documented_order(values.cpu(), warps)[None].to(dtype))
+
+
 def triton_output(values, logits, offsets):
     """The Triton kernel's own output. Its double sums run in another order than the adaptive kernel's."""
     from ragged_pool_cuda.triton_forward import ragged_pool_triton
