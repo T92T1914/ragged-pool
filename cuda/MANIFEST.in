@@ -32,11 +32,15 @@ include evidence/forward-switch-study-windows-sm89-20261122.json
 include evidence/forward-narrow-study-windows-sm89-20261125.json
 include evidence/complete-call-study-windows-sm89-20261215.json
 include evidence/triton-kernel-study-windows-sm89-20261224.json
+include evidence/graph-capture-study-windows-sm89-20261226.json
 include evidence/compute-sanitizer-windows-sm89-20261216.json
 include evidence/compute-sanitizer-windows-sm89-20261220.json
 include evidence/complete_call_study-f008078-trace-O.json
 include evidence/complete_call_study-f008078-trace-P.json
 include evidence/complete_call_study-f008078-trace-C.json
+include evidence/graph_study-033d614-20261226-012945-trace-A.json
+include evidence/graph_study-033d614-20261226-012945-trace-D.json
+include evidence/graph_study-033d614-20261226-012945-trace-G.json
 recursive-include src *.py
 recursive-include examples *.py
 recursive-include tests *.py
