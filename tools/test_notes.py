@@ -3,6 +3,8 @@
 The text of a prediction is left out of the first person check, because a prediction
 keeps the wording it was committed with before the run that judged it.
 """
+import ast
+import json
 from pathlib import Path
 import re
 import unittest
@@ -109,6 +111,27 @@ class StudyNoteTests(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
                 self.assertEqual(PRIVATE_RECORD.findall(unwrapped(script)), [phrase])
+
+    def test_the_graph_study_starts_from_the_recorded_medians(self):
+        def medians(date, study, scope, route):
+            path = CUDA / "evidence" / f"{study}-windows-sm89-{date}.json"
+            cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+            return {case["name"]: round(case[scope][route]["summary"]["median_us"], 2) for case in cases}
+
+        script = ast.parse((CUDA / "examples" / "graph_study.py").read_text(encoding="utf-8"))
+        recorded = next(ast.literal_eval(node.value) for node in script.body
+                        if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "RECORDED")
+        kernel = medians("20261224", "triton-kernel-study", "kernel_only", "A")
+        composition = medians("20261224", "triton-kernel-study", "complete_call", "C")
+        earlier = medians("20261215", "complete-call-study", "complete_call", "C")
+        kernel["empty_batch"] = 0.0  # No kernel runs, and the record's event pairs enclose no work.
+        for name in ("narrowest_full_batch", "skewed_full_batch", "widest_singletons"):
+            composition[name] = earlier[name]
+        self.assertEqual(recorded, {name: (kernel[name], composition[name]) for name in kernel})
+        rows = [line.split(" | ") for line in (CUDA / "CUDA_GRAPH.md").read_text(encoding="utf-8").splitlines()
+                if line.startswith("| ") and line.count("|") == 9 and "`G" in line and "Case" not in line]
+        self.assertEqual({row[0][2:].replace(" ", "_").lower(): row[1] for row in rows},
+                         {name: f"{value:.1f}" if value else "" for name, value in kernel.items()})
 
 
 if __name__ == "__main__":

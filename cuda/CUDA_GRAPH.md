@@ -82,7 +82,7 @@ The captured composition `H` costs the same 15 plus its kernels. [The trace of t
 
 ## Study protocol
 
-Everything in this section is fixed before the first timing run.
+Everything in this section is fixed before the first timing run. [examples/graph_study.py](examples/graph_study.py) runs it.
 
 1. The environment, the machine, the seed, the draws, the fourteen shapes, the repeats and the rule for sharing the machine are those of the study in [TRITON_KERNEL.md](TRITON_KERNEL.md#study-protocol). The record adds the Windows setting for hardware accelerated GPU scheduling, which decides how the driver submits work. It is on for this machine.
 2. Routes. `A` is the default route, the parallel check with its wait and the adaptive kernel. `D` is `ragged_pool_deferred` called eagerly, with its status left on the card. `G` is the replay of `D` alone, on inputs that are already in the static buffers. `F` is the call of a `CapturedPool` of the shape's own size followed by `raise_for_status`, which gives what `A` gives. `C` is the eager composition of the forward study with its `.item()` check, and `H` the replay of the same composition with the result of its check left on the card. Nothing in `H` stops a bad offset from being used as an index, so it replays checked batches only. `B` is `F` with the smallest bucket in place of the shape's own size.
@@ -94,7 +94,7 @@ Everything in this section is fixed before the first timing run.
 
 ## Predictions
 
-The notation and the rule are those of [FORWARD_KERNEL.md](FORWARD_KERNEL.md#predictions). `A < D` means the median of `A` is more than 10 percent below the median of `D`, and `A ≈ D` means the two are within 10 percent of the smaller one. A chain holds when every pair it implies holds. The chains come from the model's unrounded numbers. The complete call is judged in two chains, the four native routes and the three that show what capture does for a composition. That makes 42 chains.
+The notation and the rule are those of [FORWARD_KERNEL.md](FORWARD_KERNEL.md#predictions). `A < D` means the median of `A` is more than 10 percent below the median of `D`, and `A ≈ D` means the two are within 10 percent of the smaller one. A chain holds when every pair it implies holds. The chains come from the model's unrounded numbers, and `python examples/graph_study.py --model` prints the table again. The complete call is judged in two chains, the four native routes and the three that show what capture does for a composition. That makes 42 chains.
 
 | Case | Record, `A` | Model, `D` and `G` | On the card | Model of the call, `A / D / G / F` | Native routes | Model, `H / C` | Composition |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -130,9 +130,11 @@ Three more predictions concern the floor.
 
 This mode wraps the compiled function in PyTorch's own graph capture, which it calls [CUDAGraph Trees](https://docs.pytorch.org/docs/2.9/torch.compiler_cudagraph_trees.html). It splits a function around an operation it knows it cannot capture, or skips the function, and logs the reason when it skips. A custom operation can carry a tag that says so, and none of the companion's does. Three outcomes are predicted from reading the installed torch 2.9.1, and nothing was run.
 
-1. The default `pool` is one opaque operation without that tag. The mode tries to record it, and the recording fails with a CUDA error about the wait.
+1. The default `pool` is one opaque operation without that tag. The mode does not skip it, tries to record it, and the recording fails with a CUDA error about the wait.
 2. `ragged_pool_deferred` is captured without a skip.
 3. The composition breaks into two graphs at its `.item()`, and both are captured.
+
+A trial run of the script on December 25, 2026, with ten samples per route and shape, whose times are not part of the study, showed the first two as predicted and the third as a miss. By default PyTorch 2.9.1 hands the launch of a compiled kernel to its static launcher, which turns the handle of the stream into a C `long`. On Windows a `long` has 32 bits. The default stream has the handle 0, which fits. This mode runs on a stream of its own whose handle needed 41 bits, so the first launch stopped with an `OverflowError`. The two native calls never reach that launcher, because they hold no compiled kernel. The prediction stays as it was committed and counts as a miss. The study records one more outcome that has no prediction, the composition with `TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER=0`, which launches through Triton. In a trial of that setting the mode recorded two graphs without a skip.
 
 ### Where a miss is likely
 
