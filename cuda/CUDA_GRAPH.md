@@ -2,7 +2,7 @@
 
 This note describes a route on which one pooling call can be captured in a CUDA graph and replayed. The default route cannot be captured, because it waits on the host for the answer of its admission check before it launches a kernel. The route here leaves that answer on the card, the kernel reads it there, and the caller reads it after the replay. It is opt in. The default route, its errors and its bounds stay as they are.
 
-The cost model and the predictions below were written before anything on this route was timed. The note makes no general speed claim.
+The cost model and the predictions below were written before anything on this route was timed. A timing run on December 26, 2026 judged them, and 22 of the 48 held, as [Results](#results) describes. The note makes no general speed claim.
 
 ## What capture asks of a call
 
@@ -146,5 +146,146 @@ A trial run of the script on December 25, 2026, with ten samples per route and s
 ## Limits
 
 No Compute Sanitizer run covers the guarded kernel. The study covers one card in one machine with one driver, one toolkit and the bounded sizes of the companion. The time to capture a graph and the memory it holds are not timed. A graph holds its buffers and its output for as long as it lives. A model that holds here says nothing about another card, and nothing in this note is a general speed claim.
+
+## Results
+
+The study ran once, on December 26, 2026 at 07:30 UTC, from `examples/graph_study.py` at revision 033d614. The installed package was built from e821db3, which has the same native code and the same Python package. The record is [evidence/graph-capture-study-windows-sm89-20261226.json](evidence/graph-capture-study-windows-sm89-20261226.json), with 250 samples for every route on every shape it ran on. The predictions were committed in d1786ad, whose message says nothing on the route had been built or timed. The code of the route followed in the next commit. Later commits corrected the wording and, on the two shapes without items, the model's number for `H`. No chain and no bound changed. The second prediction about the floor was reworded in dcc5e4b, whose message says the same, and 2c87ab0 corrected the reason beside it. The outcome depends on that wording, as the list about the floor describes. The trial run came after dcc5e4b and before 4e057f1.
+
+22 of the 48 predictions held: 5 of the 14 chains on the card, 2 of the 14 for the native routes, 12 of the 14 for the composition, 1 of the 3 about the floor and 2 of the 3 about `reduce-overhead`. All 26 misses are named below.
+
+### What the measurement stood on
+
+1. The clock. NVML read 2865 MHz after each of the 21000 complete calls on thirteen shapes and after 197 of the 210 blocks on the card. All other readings are 2520 MHz and belong to Empty batch.
+2. The load. The card belonged to a working desktop. Five utilization readings before the start were 16, 3, 3, 3 and 3 percent. The log of the run is not part of the record. It shows exit code 0, no game open and a processor load with a median of 24 percent.
+3. The scheduler. Hardware accelerated GPU scheduling was on.
+4. The event timer. Its steps are about 1.02 microseconds, as in the earlier studies.
+5. The bytes. Every output that was checked passed against float64 math on the CPU, one for each route before the timing and the last of every block. `D`, `G` and `F` returned the bytes of `A` on all fourteen shapes, `B` on the seven it ran on, and `H` returned the bytes of `C`.
+
+### On the card
+
+Microseconds, the median with the 5th and 95th percentiles in brackets, here and in the next tables. On Empty batch `A` launches no kernel, so its event pairs enclose no work.
+
+| Case | `A` | `D` | `G` | Model, `D` and `G` | Predicted | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 2.0 (1.0 to 13.3) | 4.1 (3.1 to 63.6) | 4.1 (3.1 to 39.0) | 4.3 | `D ≈ G` | held |
+| Empty groups | 4.1 (3.1 to 31.8) | 16.4 (5.1 to 41.1) | 5.1 (4.1 to 37.0) | 6.1 | `A < D ≈ G` | missed, `D ≈ G` ratio 3.216 |
+| Singletons | 6.1 (5.1 to 30.2) | 16.4 (8.2 to 38.4) | 7.2 (6.9 to 40.5) | 8.0 | `A < D ≈ G` | missed, `D ≈ G` ratio 2.278 |
+| Many short | 6.1 (5.1 to 33.8) | 20.5 (10.2 to 44.2) | 16.4 (8.2 to 43.0) | 10.7 | `A < D ≈ G` | missed, `D ≈ G` ratio 1.250 |
+| Balanced | 9.2 (8.2 to 35.3) | 24.6 (13.3 to 57.9) | 12.3 (11.3 to 69.5) | 12.9 | `A < D ≈ G` | missed, `D ≈ G` ratio 2.000 |
+| Skewed | 89.1 (88.1 to 89.1) | 93.2 (93.2 to 94.2) | 92.2 (91.1 to 93.2) | 93.8 | `A ≈ D ≈ G` | held |
+| One long | 133.1 (132.1 to 135.2) | 137.2 (136.2 to 138.2) | 136.2 (135.2 to 137.2) | 138.1 | `A ≈ D ≈ G` | held |
+| Wide | 10.2 (10.2 to 38.9) | 16.4 (14.3 to 56.4) | 13.3 (12.3 to 41.5) | 15.2 | `A < D ≈ G` | missed, `D ≈ G` ratio 1.233 |
+| Full batch float32 | 9.2 (8.2 to 43.5) | 23.6 (14.3 to 62.3) | 14.9 (13.3 to 61.6) | 16.4 | `A < D ≈ G` | missed, `D ≈ G` ratio 1.584 |
+| Full batch float64 | 8.2 (8.2 to 40.9) | 21.5 (13.3 to 43.2) | 12.3 (11.3 to 48.3) | 16.4 | `A < D ≈ G` | missed, `D ≈ G` ratio 1.748 |
+| One full group | 286.7 (285.7 to 287.7) | 293.9 (292.9 to 297.5) | 292.9 (291.8 to 471.6) | 294.8 | `A ≈ D ≈ G` | held |
+| Narrowest full batch | 6.1 (5.1 to 34.3) | 19.4 (9.2 to 43.3) | 14.3 (8.2 to 49.5) | 10.7 | `A < D ≈ G` | missed, `D ≈ G` ratio 1.357 |
+| Skewed full batch | 340.0 (340.0 to 341.5) | 346.1 (346.1 to 348.2) | 345.1 (344.1 to 346.6) | 347.2 | `A ≈ D ≈ G` | held |
+| Widest singletons | 5.9 (5.1 to 30.7) | 18.4 (9.2 to 42.2) | 9.2 (8.2 to 72.3) | 9.7 | `A < D ≈ G` | missed, `D ≈ G` ratio 2.000 |
+
+### Complete call
+
+| Case | `A` | `D` | `G` | `F` | Predicted | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 35.0 (33.8 to 43.1) | 17.1 (15.3 to 22.7) | 8.7 (8.5 to 12.3) | 42.4 (41.2 to 57.1) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.403, `F < A` ratio 1.211 |
+| Empty groups | 45.5 (42.9 to 55.8) | 21.7 (20.0 to 25.5) | 9.0 (8.8 to 19.0) | 43.0 (41.3 to 64.0) | `G < F < D < A` | missed, `F < D` ratio 1.984, `F < A` ratio 0.946 |
+| Singletons | 47.8 (44.1 to 70.8) | 21.9 (19.6 to 39.2) | 11.7 (11.4 to 17.4) | 54.6 (52.3 to 91.9) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.401, `F < A` ratio 1.142 |
+| Many short | 52.7 (47.6 to 102.4) | 26.1 (23.4 to 43.7) | 16.2 (15.3 to 19.5) | 69.2 (57.7 to 77.0) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.377, `F < A` ratio 1.312 |
+| Balanced | 53.9 (47.2 to 77.3) | 27.3 (25.5 to 40.0) | 18.7 (17.8 to 23.0) | 61.0 (57.2 to 117.9) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.448, `F < A` ratio 1.132 |
+| Skewed | 143.0 (128.1 to 173.6) | 109.1 (105.5 to 142.8) | 98.1 (97.6 to 114.9) | 142.4 (137.1 to 191.0) | `G < D ≈ F ≈ A` | missed, `D ≈ F` ratio 0.766, `D ≈ A` ratio 0.763 |
+| One long | 174.6 (171.3 to 222.4) | 152.9 (149.4 to 316.4) | 142.1 (140.9 to 161.8) | 188.1 (180.6 to 235.8) | `G < D ≈ F ≈ A` | missed, `G < D` ratio 0.929, `D ≈ F` ratio 0.813, `D ≈ A` ratio 0.876 |
+| Wide | 51.8 (49.2 to 72.2) | 29.6 (26.9 to 40.3) | 20.2 (18.6 to 31.7) | 59.9 (57.6 to 173.9) | `G < D < F < A` | missed, `F < A` ratio 1.156 |
+| Full batch float32 | 55.7 (48.8 to 79.2) | 27.8 (25.3 to 35.3) | 20.6 (19.0 to 32.9) | 59.4 (58.0 to 78.9) | `G < D < F ≈ A` | held |
+| Full batch float64 | 55.5 (47.8 to 74.1) | 26.8 (26.0 to 33.9) | 19.0 (17.4 to 33.5) | 60.1 (57.1 to 81.7) | `G < D < A ≈ F` | held |
+| One full group | 337.0 (326.5 to 396.9) | 310.5 (305.8 to 536.4) | 300.1 (297.9 to 441.6) | 350.9 (339.2 to 446.9) | `G ≈ D ≈ A ≈ F` | missed, `G ≈ A` ratio 0.890, `G ≈ F` ratio 0.855, `D ≈ F` ratio 0.885 |
+| Narrowest full batch | 55.5 (47.1 to 86.8) | 27.8 (24.8 to 41.5) | 16.5 (15.3 to 22.4) | 70.7 (56.7 to 92.8) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.393, `F < A` ratio 1.274 |
+| Skewed full batch | 385.4 (379.8 to 502.2) | 360.7 (357.8 to 497.1) | 351.8 (350.4 to 523.4) | 395.6 (390.5 to 575.3) | `G ≈ D ≈ F ≈ A` | missed, `G ≈ F` ratio 0.889 |
+| Widest singletons | 55.3 (47.7 to 108.8) | 25.9 (23.5 to 81.8) | 15.7 (14.6 to 32.9) | 70.7 (57.8 to 139.9) | `G < D ≈ F < A` | missed, `D ≈ F` ratio 0.366, `F < A` ratio 1.278 |
+
+`B` ran on the seven shapes a bucket serves with padding, spare groups or both.
+
+| Case | `F` | `B` | `B` minus `F` |
+| --- | --- | --- | --- |
+| Empty batch | 42.4 (41.2 to 57.1) | 78.1 (76.0 to 103.9) | 35.7 |
+| Empty groups | 43.0 (41.3 to 64.0) | 78.5 (76.9 to 124.5) | 35.5 |
+| Balanced | 61.0 (57.2 to 117.9) | 97.6 (88.7 to 239.1) | 36.6 |
+| Skewed | 142.4 (137.1 to 191.0) | 175.8 (164.8 to 269.3) | 33.4 |
+| One long | 188.1 (180.6 to 235.8) | 216.0 (210.1 to 280.2) | 27.9 |
+| Wide | 59.9 (57.6 to 173.9) | 97.8 (88.7 to 145.8) | 37.9 |
+| One full group | 350.9 (339.2 to 446.9) | 386.6 (371.3 to 563.5) | 35.7 |
+
+### The composition
+
+| Case | `G` | `H` | `C` | Model, `H` | Predicted | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| Empty batch | 8.7 (8.5 to 12.3) | 32.5 (32.3 to 38.6) | 351.8 (332.8 to 553.4) | 111 | `G < H < C` | held |
+| Empty groups | 9.0 (8.8 to 19.0) | 32.1 (31.8 to 39.7) | 366.8 (346.6 to 558.3) | 111 | `G < H < C` | held |
+| Singletons | 11.7 (11.4 to 17.4) | 60.2 (59.8 to 66.7) | 641.1 (582.3 to 959.6) | 164 | `G < H < C` | held |
+| Many short | 16.2 (15.3 to 19.5) | 64.8 (64.5 to 79.1) | 616.5 (585.9 to 953.4) | 164 | `G < H < C` | held |
+| Balanced | 18.7 (17.8 to 23.0) | 68.9 (68.4 to 93.4) | 617.9 (586.6 to 946.4) | 164 | `G < H < C` | held |
+| Skewed | 98.1 (97.6 to 114.9) | 99.8 (99.3 to 116.4) | 660.7 (605.1 to 996.0) | 178 | `G < H < C` | missed, `G < H` ratio 0.983 |
+| One long | 142.1 (140.9 to 161.8) | 271.9 (271.4 to 551.9) | 790.3 (752.3 to 1035.3) | 340 | `G < H < C` | held |
+| Wide | 20.2 (18.6 to 31.7) | 81.5 (81.1 to 95.0) | 608.2 (573.2 to 902.9) | 164 | `G < H < C` | held |
+| Full batch float32 | 20.6 (19.0 to 32.9) | 78.6 (78.3 to 84.5) | 619.0 (587.5 to 857.8) | 164 | `G < H < C` | held |
+| Full batch float64 | 19.0 (17.4 to 33.5) | 94.8 (94.4 to 104.8) | 617.7 (586.9 to 832.5) | 164 | `G < H < C` | held |
+| One full group | 300.1 (297.9 to 441.6) | 287.8 (285.9 to 434.1) | 879.5 (784.5 to 1115.8) | 360 | `G < H < C` | missed, `G < H` ratio 1.043 |
+| Narrowest full batch | 16.5 (15.3 to 22.4) | 66.3 (65.8 to 82.4) | 649.7 (579.5 to 939.9) | 164 | `G < H < C` | held |
+| Skewed full batch | 351.8 (350.4 to 523.4) | 182.2 (181.1 to 281.3) | 720.5 (684.2 to 1033.8) | 277 | `H < G < C` | held |
+| Widest singletons | 15.7 (14.6 to 32.9) | 62.3 (61.9 to 76.2) | 641.9 (585.2 to 963.7) | 164 | `G < H < C` | held |
+
+### The misses and their reasons
+
+On the card, nine chains missed, all on `D ≈ G`: Empty groups and the eight shapes with items and no group of 1000 or more. The median of `D` is 1.2 to 3.2 times that of `G` there. The model gave both the same time, and the 5th percentiles of both lie between 0.4 microseconds above it and 5.1 below. The medians of `D` lie 1 to 12 microseconds above the model on all nine. Those of `G` lie above it only on Many short and Narrowest full batch. Many samples hold extra time. On those nine shapes 49 to 80 percent of the samples of `D` lie more than 5 microseconds above its 5th percentile, 31 to 60 percent of those of `G`, and 31 to 48 percent of those of `A`, which times one kernel. Half of these samples lie 10 to 24 microseconds above it. On the four long shapes at most 8 percent of the samples of any route are that far off. The extra time also appears where a pair encloses a single launch, in `A` and in 44 and 46 percent of the samples of `D` and `G` on Empty batch. Its cause is not explained.
+
+In the complete call, twelve chains of the native routes missed. Two numbers of the model account for most of them.
+
+1. `D` costs less than the model gave it. Leaving out the copy and the wait saved 17.9 microseconds on Empty batch, where the model had 10. With the fill of the output as well the saving was 21.7 to 33.9 on the other shapes, where the model had 16. That puts `D` below `A` on Skewed and One long, where a tie was predicted, and within 10 percent of `G` on One long.
+2. `F` costs more. It took 33.7 to 55.0 microseconds more than `G`, and the model had 16 to 37. If the read of the status costs `F` what the copy and the wait cost `A`, it took about 18 and not 8. On Empty batch that leaves about 16 for one copy of 8 bytes, two copies of nothing and the Python code around them, where the model had 8.
+
+Together they break `D ≈ F` on every shape where it was predicted except Skewed full batch, and `F < D` on Empty groups. The second one is enough to break `F < A` on seven of the eight shapes where it was predicted. On Empty groups the pair missed because `A` was faster as well, 45.5 microseconds where the model had 55. `F` is below `A` there, by 5 percent. On One full group and Skewed full batch `G` lies more than 10 percent below `F`, and on One full group it lies more than 10 percent below `A` as well. The model's own numbers already had those two pairs of One full group and the pair `D` and `A` on Skewed past 10 percent, as the section Predictions says.
+
+The composition missed `G < H` on two shapes. On Skewed the two medians are 98.1 and 99.8 microseconds. On One full group `H` finished first, 287.8 against 300.1. The model had `H` too high on every shape, by 68 to 103 microseconds. It assumed gaps of 1.35 microseconds between the launches of a graph. In [the trace of `G`](evidence/graph_study-033d614-20261226-012945-trace-G.json) the pooling kernel starts 0.19 microseconds after the check has ended. The gap after the memset was longer, 5.1 to 10.3 microseconds in the three calls. If the 53 gaps of the composition were all 0.19, they would take 10.1 microseconds, where the model had 71.6. That is 61.5 less, and the misses on the shapes with items are 68 to 103. On five of those shapes the whole call took 60 to 69 microseconds. The model had 77 for the launches alone, so that number was too high there. No trace of `H` was taken, so the length of its own gaps is not known.
+
+The floor:
+
+1. The host's part of `G` lies between 5.5 and 8.8 microseconds on the twelve shapes with items, below the predicted 10 to 20. The note called the 15 behind that range the weakest number of the model.
+2. The second prediction held as it stood at the run. `A` took 31.6 to 44.9 microseconds more than `G`. Its first wording, in d1786ad, compared only the host's parts of the two. Without the estimated 4 microseconds that `A` spends on the card for its output and its copy, the difference is about 28 to 41, and Wide, One long and Skewed full batch fall below the predicted 30. By that wording it missed.
+3. `B` took 27.9 to 37.9 microseconds more than `F`, and only One long is inside the predicted 5 to 30. The model assumed 15 for six slices and one addition. Which of them took longer is not explained.
+
+`torch.compile` with `mode="reduce-overhead"` did what the trial run had shown. The recording of `pool` failed with the CUDA error about the wait, `ragged_pool_deferred` was captured without a skip, and the composition stopped with the `OverflowError` of the static launcher, which is the miss. With that launcher switched off the mode recorded two graphs without a skip, and the outputs matched the eager ones.
+
+### The model against the measurement
+
+Complete call, the measured median minus the model, in microseconds.
+
+| Case | `A` | `D` | `G` | `F` | `H` |
+| --- | --- | --- | --- | --- | --- |
+| Empty batch | -6.5 | -14.4 | -7.8 | +9.9 | -78.3 |
+| Empty groups | -9.5 | -17.3 | -9.2 | +8.8 | -78.7 |
+| Singletons | -12.3 | -22.2 | -8.5 | +8.4 | -103.4 |
+| Many short | -8.4 | -19.0 | -6.7 | +20.2 | -98.8 |
+| Balanced | -9.3 | -19.9 | -6.4 | +9.5 | -94.7 |
+| Skewed | -1.1 | -19.0 | -7.9 | +10.0 | -77.9 |
+| One long | -13.5 | -19.2 | -8.2 | +10.4 | -68.1 |
+| Wide | -13.4 | -19.6 | -7.2 | +5.2 | -82.1 |
+| Full batch float32 | -8.5 | -20.4 | -7.9 | -0.4 | -85.0 |
+| Full batch float64 | -7.7 | -20.4 | -9.6 | -5.0 | -68.8 |
+| One full group | -4.7 | -15.2 | -6.9 | +7.2 | -71.9 |
+| Narrowest full batch | -5.6 | -17.4 | -6.4 | +21.7 | -97.3 |
+| Skewed full batch | -9.6 | -18.3 | -7.6 | +5.0 | -94.6 |
+| Widest singletons | -4.8 | -18.2 | -6.2 | +22.6 | -101.3 |
+
+`A`, `D`, `G` and `H` were faster than the model on every shape, and `F` was slower on all but Full batch float32 and Full batch float64. `A` took 1 to 14 microseconds less than the model. Against its own medians of December 24 it took 3 to 14 less on eleven shapes, and 38 to 42 less on the three whose host was slower that day. What else changed on the host between the two days is not known.
+
+### Timelines
+
+Three calls of `A`, `D` and `G` on Full batch float32 were profiled after the timing. In the last call of each, the card was busy for 12.9, 10.6 and 10.6 microseconds, inside spans of 58.3, 23.6 and 15.8. `A` launches a memset and three kernels and copies the code to the host after the first kernel. Its second kernel, the fill of the output, starts 24 microseconds after that copy has ended. `D` launches a memset and two kernels. `G` submits all of its work with one `cudaGraphLaunch`, which took 14.1 microseconds under the profiler. The complete call without the profiler took 20.6. The traces are under `evidence`, one for each of [`A`](evidence/graph_study-033d614-20261226-012945-trace-A.json), [`D`](evidence/graph_study-033d614-20261226-012945-trace-D.json) and [`G`](evidence/graph_study-033d614-20261226-012945-trace-G.json). The hashes in the record are those of the files with Windows line endings.
+
+### What this shows
+
+On this card and this machine most of the fixed cost of a default call belongs to the host. On Empty groups the call takes 45.5 microseconds and its replay 9.0, with the same check on the card.
+
+The replay alone cannot stand in for the call. It needs a batch that is already in the static buffers, and it leaves its status unread. With the copies and the read, `F` took longer than the default route on twelve of the fourteen shapes, by 3 to 31 percent. On Empty groups it took 5 percent less, and on Skewed the two are within 1 percent. `F` had a graph of each shape's own size. With a bucket, which serves batches of changing size, the call took longer than the default route on all seven shapes it ran on, by 15 to 123 percent. A capture can save time where the caller writes the inputs into the static buffers, or captures the work around the pooling call too, and reads the status only now and then. The study timed neither use.
+
+The replay of the composition took 9 to 34 percent of the time of the eager one, on inputs already in its buffers and with the result of its check left unread. It replays checked batches only.
 
 Implementation and verification use AI coding assistance, consistent with [NOTICE](NOTICE).

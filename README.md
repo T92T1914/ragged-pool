@@ -150,17 +150,22 @@ In its forward plus backward step the eager PyTorch composition finished first,
 as predicted, on one of the fourteen shapes, Skewed full batch. A third forward
 kernel, written in Triton, is an option and not the default. In its
 [study](cuda/TRITON_KERNEL.md#results) 19 of 29 predictions held. All 29 were
-committed, together with the cost model, before the first timing run. The
-coinstallation and cross device resume guides retain the exact 0.1.0 wheel pair
-and link immutable historical source recipes. The 0.2.0 CPU release does not
-qualify a replacement pair or expand the CPU wheel's contract.
+committed, together with the cost model, before the first timing run. A separate
+forward route can be captured in a CUDA graph. In its
+[study](cuda/CUDA_GRAPH.md#results) 22 of 48 predictions held, and the captured
+call with its copies and its status read took longer than the default call on
+twelve of the fourteen shapes. The coinstallation and cross device resume guides
+retain the exact 0.1.0 wheel pair and link immutable historical source recipes.
+The 0.2.0 CPU release does not qualify a replacement pair or expand the CPU
+wheel's contract.
 
 Compute Sanitizer ran twice on the companion's build of 295a60d, which has
 those defaults. On December 16, 2026 it reported 0 `memcheck` errors and 0
 `racecheck` hazards, and on December 20 it reported 0 `synccheck` errors. Three
 of the 507 tests failed under every tool in the first run, because the PyTorch
 profiler they read could not start its CUDA tracing beside a sanitizer tool.
-The second run left those three out and passed the other 504.
+The second run left those three out and passed the other 504. The loop that adds
+the weighted rows was rewritten after both runs, and no run covers the new one.
 [Compute Sanitizer](cuda/COMPLETE_CALL.md#compute-sanitizer) in the complete
 call note names the tests and the limits. The records are under
 `cuda/evidence`, one for

@@ -225,9 +225,10 @@ def switch_for_width(width):
 def documented_order(values, warps):
     """One group of equal logits, added on the CPU in the order of the adaptive kernel.
 
-    Every weight is exactly 1/L. A slot adds its rows from the first to the
-    last, the slots of a warp are paired by the butterfly, and the warps are
-    added in warp order.
+    Every weight is 1/L rounded once to double. A slot adds its rows from the first
+    to the last, the slots of a warp are paired by the butterfly, and the warps are
+    added in warp order. The float64 cases decide the order, because the cast to
+    float32 hides most changes of the last bits.
     """
     length, width = values.shape
     slots = 32 // row_lanes(width)
@@ -246,7 +247,7 @@ def documented_order(values, warps):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("width", (1, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
+@pytest.mark.parametrize("width", (1, 2, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
 def test_every_width_gives_the_bytes_of_the_documented_order(width, dtype):
     for length in (1, 7, 33, 300):
         values, _, offsets = batch([length], width, dtype, seed=72650 + width)
