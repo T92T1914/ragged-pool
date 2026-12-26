@@ -590,12 +590,19 @@ __device__ void write_gradients(const scalar_t* values, const double* weights, i
       weight = weights[i];
       const scalar_t* row = values + (start + i) * width;
       scalar_t* grad_row = grad_values + (start + i) * width;
+      // As in accumulate_slots, the row is read before the arithmetic, and here before the writes too.
+      double item[4] = {0.0, 0.0, 0.0, 0.0};
+#pragma unroll
+      for (int c = 0; c < 4; ++c) {
+        const int64_t d = column + static_cast<int64_t>(c) * lanes;
+        if (d < width) item[c] = static_cast<double>(row[d]);
+      }
 #pragma unroll
       for (int c = 0; c < 4; ++c) {
         const int64_t d = column + static_cast<int64_t>(c) * lanes;
         if (d < width) {
           grad_row[d] = static_cast<scalar_t>(weight * g[c]);
-          dot += g[c] * (static_cast<double>(row[d]) - y[c]);
+          dot += g[c] * (item[c] - y[c]);
         }
       }
     }
