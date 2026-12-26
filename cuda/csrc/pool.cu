@@ -393,7 +393,7 @@ __device__ void accumulate_slots(const scalar_t* values, const double* weights,
                                  double partial[4]) {
   const int column = (threadIdx.x & 31) % lanes;
   if (width <= lanes) {
-    // At most one entry of a row belongs to a lane, so there is one load for each item.
+    // At most one entry of a row belongs to a lane, so each item needs one read of values.
     if (column < width) {
       for (int64_t i = first_slot; i < length; i += slot_stride) {
         partial[0] += weights[i] * static_cast<double>(values[(start + i) * width + column]);
