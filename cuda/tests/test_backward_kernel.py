@@ -142,6 +142,50 @@ def test_groups_on_both_sides_of_the_switch_match_float64_math(width, dtype):
     assert_matches_oracle(gradients, upstream, values, logits, offsets)
 
 
+def documented_order(values, upstream, warps):
+    """Both gradients of one group of equal logits, added on the CPU in the order of the adaptive kernel.
+
+    Every weight is exactly 1/L. The output row is added as in the forward
+    test of the same name. A lane adds the terms of its columns from the
+    first to the last, and the butterfly pairs the lanes of a row from the
+    widest distance down.
+    """
+    length, width = values.shape
+    lanes = row_lanes(width)
+    slots, weight, v, g = 32 // lanes, 1.0 / length, values.double(), upstream.double()
+    sums = torch.zeros(warps * slots, width, dtype=torch.float64)
+    for first in range(0, length, warps * slots):
+        rows = weight * v[first:first + warps * slots]
+        sums[:len(rows)] += rows
+    sums = sums.view(warps, slots, width)
+    while sums.shape[1] > 1:
+        sums = sums[:, 0::2] + sums[:, 1::2]
+    y = sums[0, 0]
+    for warp in range(1, warps):
+        y = y + sums[warp, 0]
+    dots = torch.zeros(length, lanes, dtype=torch.float64)
+    for first in range(0, width, lanes):
+        columns = slice(first, first + lanes)
+        terms = g[columns] * (v[:, columns] - y[columns])
+        dots[:, :terms.shape[1]] += terms
+    while dots.shape[1] > 1:
+        half = dots.shape[1] // 2
+        dots = dots[:, :half] + dots[:, half:]
+    return (weight * g).expand(length, width).contiguous(), weight * dots[:, 0]
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("width", (1, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
+def test_every_width_gives_the_bytes_of_the_documented_order(width, dtype):
+    switch = switch_for_width(width)
+    for length in (1, switch, switch + 1, 300):
+        values, _, offsets, upstream = batch([length], width, dtype, seed=73700 + width)
+        logits = torch.zeros(length, dtype=dtype, device="cuda")
+        expected = documented_order(values.cpu(), upstream[0].cpu(), 1 if length <= switch else 8)
+        for actual, wanted in zip(route_backward(upstream, values, logits, offsets), expected):
+            assert same_bytes(actual.cpu(), wanted.to(dtype))
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_both_kernels_agree_with_float64_math_on_the_same_inputs(dtype):
     values, logits, offsets, upstream = batch([3, 0, 40, 1, 200, 7], 24, dtype, seed=73200)
