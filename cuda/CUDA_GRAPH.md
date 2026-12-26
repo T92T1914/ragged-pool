@@ -284,7 +284,7 @@ Three calls of `A`, `D` and `G` on Full batch float32 were profiled after the ti
 
 On this card and this machine most of the fixed cost of a default call belongs to the host. On Empty groups the call takes 45.5 microseconds and its replay 9.0, with the same check on the card.
 
-The replay alone cannot stand in for the call. It needs a batch that is already in the static buffers, and it leaves its status unread. With the copies and the read, `F` took longer than the default route on twelve of the fourteen shapes, by 3 to 31 percent. On Empty groups it took 5 percent less, and on Skewed the two are within 1 percent. A capture can save time where the caller writes the inputs into the static buffers, or captures the work around the pooling call too, and reads the status only now and then. The study timed neither use.
+The replay alone cannot stand in for the call. It needs a batch that is already in the static buffers, and it leaves its status unread. With the copies and the read, `F` took longer than the default route on twelve of the fourteen shapes, by 3 to 31 percent. On Empty groups it took 5 percent less, and on Skewed the two are within 1 percent. `F` had a graph of each shape's own size. With a bucket, which serves batches of changing size, the call took longer than the default route on all seven shapes it ran on, by 15 to 123 percent. A capture can save time where the caller writes the inputs into the static buffers, or captures the work around the pooling call too, and reads the status only now and then. The study timed neither use.
 
 The replay of the composition took 9 to 34 percent of the time of the eager one, on inputs already in its buffers and with the result of its check left unread. It replays checked batches only.
 
