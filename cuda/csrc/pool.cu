@@ -392,19 +392,28 @@ __device__ void accumulate_slots(const scalar_t* values, const double* weights,
                                  int lanes, int64_t first_slot, int64_t slot_stride,
                                  double partial[4]) {
   const int column = (threadIdx.x & 31) % lanes;
-  for (int64_t i = first_slot; i < length; i += slot_stride) {
-    const double weight = weights[i];
-    const scalar_t* row = values + (start + i) * width;
-    // The row is read before the arithmetic, so the compiler can keep a lane's loads together.
-    double item[4] = {0.0, 0.0, 0.0, 0.0};
-#pragma unroll
-    for (int c = 0; c < 4; ++c) {
-      const int64_t d = column + static_cast<int64_t>(c) * lanes;
-      if (d < width) item[c] = static_cast<double>(row[d]);
+  if (width <= lanes) {
+    // At most one entry of a row belongs to a lane, so there is one load for each item.
+    if (column < width) {
+      for (int64_t i = first_slot; i < length; i += slot_stride) {
+        partial[0] += weights[i] * static_cast<double>(values[(start + i) * width + column]);
+      }
     }
+  } else {
+    for (int64_t i = first_slot; i < length; i += slot_stride) {
+      const double weight = weights[i];
+      const scalar_t* row = values + (start + i) * width;
+      // The row is read before the arithmetic, so the compiler can keep a lane's loads together.
+      double item[4] = {0.0, 0.0, 0.0, 0.0};
 #pragma unroll
-    for (int c = 0; c < 4; ++c) {
-      if (column + static_cast<int64_t>(c) * lanes < width) partial[c] += weight * item[c];
+      for (int c = 0; c < 4; ++c) {
+        const int64_t d = column + static_cast<int64_t>(c) * lanes;
+        if (d < width) item[c] = static_cast<double>(row[d]);
+      }
+#pragma unroll
+      for (int c = 0; c < 4; ++c) {
+        if (column + static_cast<int64_t>(c) * lanes < width) partial[c] += weight * item[c];
+      }
     }
   }
 #pragma unroll
