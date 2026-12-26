@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import re
+import statistics
 import subprocess
 import unittest
 
@@ -108,6 +109,27 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("A complete call with the Triton kernel had a lower median than one with the default kernel "
                       f"on two shapes, by {lower[0]:.0f} and {lower[1]:.0f} percent, and a higher one on the other "
                       f"twelve, by {higher[0]:.0f} to {higher[-1]:.0f} percent, so the default stays.", text)
+        builds = json.loads((evidence / "adaptive-kernel-builds-windows-sm89-20261226.json").read_text(encoding="utf-8"))
+        run = builds["runs"][-1]
+        self.assertTrue(run["card_warmed_before_every_shape"])
+        self.assertEqual(run["builds"][-1]["revision"], "b3752dc")
+        fewer = [name for name, percent in change.items() if percent < 0]
+        self.assertEqual(sorted(fewer), ["one_long", "skewed"])
+        times = {}
+        for name in ("skewed", "one_long"):
+            kernel = next(case for case in record["cases"] if case["name"] == name)["kernel_only"]["T"]["summary"]["median_us"]
+            samples = []
+            for turn in next(case for case in run["cases"] if case["name"] == name)["passes"]:
+                if turn["revision"] == "b3752dc":
+                    for block, clock in enumerate(turn["sm_clock_mhz_after_blocks"]):
+                        if clock == 2865:
+                            samples += turn["samples_us"][50 * block:50 * (block + 1)]
+            self.assertGreaterEqual(len(samples), 100)
+            times[name] = (statistics.median(samples), kernel)
+        self.assertIn("Timed without the rest of the call, the changed kernel took "
+                      f"{times['skewed'][0]:.1f} and {times['one_long'][0]:.1f} microseconds on those two shapes, where "
+                      f"the Triton kernel had taken {times['skewed'][1]:.1f} and {times['one_long'][1]:.1f}. "
+                      "The two kernels and their complete calls have not been timed together since the change.", text)
         for statement in ("December 24, 2026", "same fourteen shapes", "on one RTX 4090",
                           "one card in one machine and not a general speed claim"):
             with self.subTest(statement=statement):
@@ -151,7 +173,7 @@ class StaticPageTests(unittest.TestCase):
         self.assertIn("With a larger graph that also serves other batch sizes, a complete call took longer than the "
                       "default call on all seven shapes timed that way, by "
                       f"{padded[0]:.0f} to {padded[-1]:.0f} percent.", text)
-        for statement in ("December 26, 2026", "same card and shapes",
+        for statement in ("December 26, 2026", "before the default kernel was changed that day", "same card and shapes",
                           "with a graph recorded for each shape",
                           "it needs the inputs already in the graph's own buffers",
                           "The replay of the graph alone had a lower median than the default call on all fourteen shapes",
