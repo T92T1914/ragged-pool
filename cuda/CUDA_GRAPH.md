@@ -2,7 +2,7 @@
 
 This note describes a route on which one pooling call can be captured in a CUDA graph and replayed. The default route cannot be captured, because it waits on the host for the answer of its admission check before it launches a kernel. The route here leaves that answer on the card, the kernel reads it there, and the caller reads it after the replay. It is opt in. The default route, its errors and its bounds stay as they are.
 
-The cost model and the predictions below were written before anything on this route was timed. A timing run on December 26, 2026 judged them, and 22 of the 48 held, as [Results](#results) describes. The note makes no general speed claim.
+The cost model and the predictions below were written before anything on this route was timed. A timing run on December 26, 2026 judged them, and 22 of the 48 held, as [Results](#results) describes. The loop of the kernel that adds the weighted rows was rewritten later that day, and the route has not been timed since. The note makes no general speed claim.
 
 ## What capture asks of a call
 

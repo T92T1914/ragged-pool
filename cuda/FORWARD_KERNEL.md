@@ -1,6 +1,6 @@
 # A parallel forward kernel, designed before it is measured
 
-This note fixes the design of a second CUDA forward kernel for the companion and writes down what it is expected to do before any timing run. The design and the predictions above [Results](#results) were written before any measurement. The results sit at the end, in a later commit than the predictions. The text of every prediction is unchanged since it was committed. Later commits changed other wording and updated the statements about the default kernel and the Compute Sanitizer runs. The existing kernel stays in the code and can still be selected, so every comparison here can be run again.
+This note fixes the design of a second CUDA forward kernel for the companion and writes down what it is expected to do before any timing run. The design and the predictions above [Results](#results) were written before any measurement. The results sit at the end, in a later commit than the predictions. The text of every prediction is unchanged since it was committed. Later commits changed other wording and updated the statements about the default kernel and the Compute Sanitizer runs. The loop that adds the weighted rows was rewritten on December 26, 2026, after every timing run of this note, and [the build record](evidence/adaptive-kernel-builds-windows-sm89-20261226.json) has times of the kernel before and after that change. The existing kernel stays in the code and can still be selected, so every comparison here can be run again.
 
 ## Why the existing kernel is slow by construction
 

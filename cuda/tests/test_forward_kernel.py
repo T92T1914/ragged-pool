@@ -248,7 +248,7 @@ def documented_order(values, warps):
 
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("width", (1, 2, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
-def test_every_width_gives_the_bytes_of_the_documented_order(width, dtype):
+def test_every_kind_of_width_gives_the_bytes_of_the_documented_order(width, dtype):
     for length in (1, 7, 33, 300):
         values, _, offsets = batch([length], width, dtype, seed=72650 + width)
         logits = torch.zeros(length, dtype=dtype, device="cuda")
