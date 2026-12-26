@@ -590,7 +590,8 @@ __device__ void write_gradients(const scalar_t* values, const double* weights, i
       weight = weights[i];
       const scalar_t* row = values + (start + i) * width;
       scalar_t* grad_row = grad_values + (start + i) * width;
-      // As in accumulate_slots, the row is read before the arithmetic, and here before the writes too.
+      // The row is read before the arithmetic, as in accumulate_slots, and before the writes,
+      // because the compiler may not move a read over a write that could reach the same memory.
       double item[4] = {0.0, 0.0, 0.0, 0.0};
 #pragma unroll
       for (int c = 0; c < 4; ++c) {
