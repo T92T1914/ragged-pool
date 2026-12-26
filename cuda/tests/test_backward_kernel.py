@@ -145,10 +145,11 @@ def test_groups_on_both_sides_of_the_switch_match_float64_math(width, dtype):
 def documented_order(values, upstream, warps):
     """Both gradients of one group of equal logits, added on the CPU in the order of the adaptive kernel.
 
-    Every weight is exactly 1/L. The output row is added as in the forward
-    test of the same name. A lane adds the terms of its columns from the
-    first to the last, and the butterfly pairs the lanes of a row from the
-    widest distance down.
+    Every weight is 1/L rounded once to double. The output row is added as
+    documented_order in test_forward_kernel.py adds it. A lane adds the terms of
+    its columns from the first to the last, and the butterfly pairs the lanes of a
+    row from the widest distance down. The float64 cases decide the order, because
+    the cast to float32 hides most changes of the last bits.
     """
     length, width = values.shape
     lanes = row_lanes(width)
@@ -175,7 +176,7 @@ def documented_order(values, upstream, warps):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("width", (1, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
+@pytest.mark.parametrize("width", (1, 2, 3, 5, 16, 17, 31, 32, 33, 64, 65, 96, 97, 100, 128))
 def test_every_width_gives_the_bytes_of_the_documented_order(width, dtype):
     switch = switch_for_width(width)
     for length in (1, switch, switch + 1, 300):
