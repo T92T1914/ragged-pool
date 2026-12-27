@@ -1,5 +1,9 @@
 """Pinned CUDA AOTAutograd checks, separate from derivative mathematics."""
+import importlib.util
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 import torch
@@ -222,3 +226,118 @@ def test_compiled_outputs_own_fresh_storage():
     first, second = pool(values, logits, offsets), pool(values, logits, offsets)
     pointers = [x.untyped_storage().data_ptr() for x in (values, logits, offsets, first, second)]
     assert len(set(pointers)) == len(pointers)
+
+
+def operations():
+    """Arguments for every operation of the package, by name, and whether it waits on the host."""
+    values, logits, offsets = (tensor.detach() for tensor in inputs())
+    upstream = torch.ones(4, 3, dtype=torch.float64, device="cuda")
+    status = torch.zeros(1, dtype=torch.int32, device="cuda")
+    batch, mask = values.reshape(2, 3, 3), torch.ones(2, 3, dtype=torch.bool, device="cuda")
+    return {
+        "pool": ((values, logits, offsets), True),
+        "pool_deferred": ((values, logits, offsets), False),
+        "_raise_for_status": ((status,), True),
+        "_backward": ((upstream, values, logits, offsets), True),
+        "_jvp": ((values, logits, offsets, values, logits), True),
+        "_double_backward": ((values, logits, upstream, values, logits, offsets), True),
+        "_admitted_output": ((values, logits, offsets), True),
+        "_route_forward": ((values, logits, offsets, 1, 1), True),
+        "_route_backward": ((upstream, values, logits, offsets, 1, 1), True),
+        "_forward_study": ((values, logits, offsets, 1, 64, 0), True),
+        "_admission_study": ((values, logits, offsets, None, 1, 0), True),
+        "_backward_study": ((upstream, values, logits, offsets, 1, 64, 0), True),
+        "padded": ((batch, logits.reshape(2, 3), mask), True),
+        "_padded_backward": ((upstream[:2], batch, logits.reshape(2, 3), mask), True),
+    }
+
+
+def test_the_tag_for_the_compiler_is_on_the_operations_that_wait_and_on_no_other():
+    found = {name.split("::")[1].split(".")[0] for name in torch._C._dispatch_get_all_op_names()
+             if name.startswith("ragged_pool_cuda::")}
+    # torch.library.triton_op takes no tags. The compiler looks inside that operation and meets _admitted_output.
+    assert found - {"pool_triton"} == set(operations())
+    for name, (arguments, waits) in operations().items():
+        operation = getattr(torch.ops.ragged_pool_cuda, name).default
+        assert (torch.Tag.cudagraph_unsafe in operation.tags) == waits, name
+        torch.cuda.synchronize()
+        torch.cuda.set_sync_debug_mode("error")
+        try:
+            operation(*arguments)
+            waited = False
+        except RuntimeError as error:
+            assert "called a synchronizing CUDA operation" in str(error), name
+            waited = True
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+        assert waited == waits, name
+
+
+REDUCE_OVERHEAD = """
+import json, logging, sys, torch
+from torch._dynamo.utils import counters
+
+name, gradients = sys.argv[1], sys.argv[2] == "gradients"
+messages = []
+class Records(logging.Handler):
+    def emit(self, record):
+        messages.append(record.getMessage())
+torch._logging.set_logs(perf_hints=True)
+for logger in ("torch._inductor.cudagraph_utils", "torch._inductor.cudagraph_utils.__perf_hints"):
+    logging.getLogger(logger).addHandler(Records())
+
+values = torch.arange(18, dtype=torch.float32, device="cuda").reshape(6, 3) / 11 - 0.7
+logits = torch.linspace(-0.8, 0.6, 6, device="cuda")
+last = torch.tensor([0, 2, 2, 5, 6], device="cuda")
+if name == "pool":
+    from ragged_pool_cuda import ragged_pool as call
+elif name == "deferred":
+    from ragged_pool_cuda.deferred import ragged_pool_deferred
+    def call(*inputs): return ragged_pool_deferred(*inputs)[0]
+elif name == "triton":
+    from ragged_pool_cuda.triton_forward import ragged_pool_triton as call
+else:
+    from ragged_pool_cuda.padded import ragged_pool_padded as call
+    values, logits = values.reshape(2, 3, 3), logits.reshape(2, 3)
+    last = torch.tensor([[True, False, True], [False, True, True]], device="cuda")
+
+def results(function, scale):
+    torch.compiler.cudagraph_mark_step_begin()
+    leaves = [(tensor * scale).requires_grad_(gradients) for tensor in (values, logits)]
+    output = function(*leaves, last)
+    found = [output.detach().clone()]
+    if gradients:
+        output.square().sum().backward()
+        found += [leaf.grad.clone() for leaf in leaves]
+    return [tensor.cpu().numpy().tobytes() for tensor in found]
+
+compiled = torch.compile(call, mode="reduce-overhead", fullgraph=True, dynamic=False)
+# The mode only runs a function on its first call, records it on the second and replays it later.
+same = [results(compiled, scale) == results(call, scale) for scale in (1.0, 0.5, 0.25, 1.0)]
+from torch._inductor.cudagraph_trees import get_manager
+manager = get_manager(0, create_if_none_exists=False)
+recorded = 0 if manager is None else sum(len(nodes) for nodes in manager.roots.values())
+print(json.dumps({"same": same, "recorded": recorded, "skips": counters["inductor"].get("cudagraph_skips", 0), "messages": messages}))
+"""
+
+
+# The operation that each logged reason names, forward graph first.
+@pytest.mark.parametrize("name, gradients, reasons", (
+    ("pool", False, ("pool",)), ("pool", True, ("pool", "_backward")),
+    ("deferred", False, ()), ("deferred", True, ("_backward",)),
+    ("padded", False, ("padded",)), ("padded", True, ("padded", "_padded_backward")),
+    ("triton", False, ("_admitted_output",)), ("triton", True, ("_admitted_output", "_backward"))))
+def test_reduce_overhead_skips_what_waits_with_a_reason_and_gives_the_eager_bytes(name, gradients, reasons, tmp_path):
+    # It runs in its own process, because a recording that fails leaves the stream's state behind.
+    if name == "triton" and importlib.util.find_spec("triton") is None:
+        pytest.skip("Triton is not installed, so its kernel is not checked here")
+    environment = {**os.environ, "TORCHINDUCTOR_CACHE_DIR": str(tmp_path / "inductor")}
+    completed = subprocess.run([sys.executable, "-I", "-c", REDUCE_OVERHEAD, name, "gradients" if gradients else ""],
+                               env=environment, capture_output=True, text=True, timeout=600, check=False)
+    assert completed.returncode == 0, completed.stderr
+    found = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert found["same"] == [True] * 4
+    assert found["skips"] == len(reasons), found
+    assert (found["recorded"] > 0) == (name == "deferred"), found
+    for reason in reasons:
+        assert any(f"incompatible op ragged_pool_cuda.{reason}.default" in message for message in found["messages"]), found
