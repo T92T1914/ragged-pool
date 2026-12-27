@@ -352,7 +352,8 @@ def test_reduce_overhead_keeps_what_waits_out_of_its_captures_and_gives_the_eage
     assert any(SPLIT in message for message in found["messages"]) == (name != "deferred"), found
 
 
-# One skip is logged for each call. After it the mode no longer looks at the backward graph.
+# The mode logs a skip once, when it compiles the graph. After a skip in the forward graph it no longer checks the
+# backward graph.
 @pytest.mark.parametrize("gradients", (False, True))
 @pytest.mark.parametrize("name, operation", (("pool", "pool"), ("padded", "padded"), ("triton", "_admitted_output"),
                                              ("deferred", "_backward")))
@@ -368,6 +369,8 @@ def test_without_partition_reduce_overhead_skips_what_waits_and_logs_its_name(na
 
 @pytest.mark.parametrize("name", ("pool", "deferred", "padded", "triton"))
 def test_gradients_still_stop_reduce_overhead_when_it_splits_the_graph(name, tmp_path):
-    # A limit of torch 2.9.1 that CUDA_GRAPH.md describes. When this fails, gradients may work and the note is out of date.
+    # A limit of torch 2.9.1 that CUDA_GRAPH.md describes. When this test fails, gradients may work and the note may be
+    # out of date. The first step already stops.
     found = reduce_overhead(name, True, "1", tmp_path)
-    assert "are not allocated in pool" in found["error"] and any(SPLIT in message for message in found["messages"]), found
+    assert found["same"] == [] and "are not allocated in pool" in found["error"], found
+    assert any(SPLIT in message for message in found["messages"]), found
