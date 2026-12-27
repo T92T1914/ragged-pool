@@ -1296,19 +1296,23 @@ std::tuple<at::Tensor, at::Tensor, at::Tensor> double_backward_cuda(
 
 }  // namespace
 
+// Each operation with this tag waits on the host, which a CUDA graph cannot record. The tag tells
+// torch.compile with mode="reduce-overhead" to keep the operation out of its captures.
+const std::vector<at::Tag> kWaits = {at::Tag::cudagraph_unsafe};
+
 TORCH_LIBRARY(ragged_pool_cuda, library) {
-  library.def("pool(Tensor values, Tensor logits, Tensor offsets) -> Tensor");
+  library.def("pool(Tensor values, Tensor logits, Tensor offsets) -> Tensor", kWaits);
   library.def("pool_deferred(Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor)");
-  library.def("_raise_for_status(Tensor status) -> ()");
-  library.def("_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor)");
-  library.def("_jvp(Tensor values, Tensor logits, Tensor offsets, Tensor dvalues, Tensor dlogits) -> Tensor");
-  library.def("_double_backward(Tensor grad_grad_values, Tensor grad_grad_logits, Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor, Tensor)");
-  library.def("_forward_study(Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor)");
-  library.def("_admitted_output(Tensor values, Tensor logits, Tensor offsets) -> Tensor");
-  library.def("_route_forward(Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> Tensor");
-  library.def("_route_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> (Tensor, Tensor)");
-  library.def("_admission_study(Tensor values, Tensor logits, Tensor offsets, Tensor? grad_output, int admission, int repeats) -> Tensor");
-  library.def("_backward_study(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor, Tensor)");
+  library.def("_raise_for_status(Tensor status) -> ()", kWaits);
+  library.def("_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor)", kWaits);
+  library.def("_jvp(Tensor values, Tensor logits, Tensor offsets, Tensor dvalues, Tensor dlogits) -> Tensor", kWaits);
+  library.def("_double_backward(Tensor grad_grad_values, Tensor grad_grad_logits, Tensor grad_output, Tensor values, Tensor logits, Tensor offsets) -> (Tensor, Tensor, Tensor)", kWaits);
+  library.def("_forward_study(Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor)", kWaits);
+  library.def("_admitted_output(Tensor values, Tensor logits, Tensor offsets) -> Tensor", kWaits);
+  library.def("_route_forward(Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> Tensor", kWaits);
+  library.def("_route_backward(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int admission, int kernel) -> (Tensor, Tensor)", kWaits);
+  library.def("_admission_study(Tensor values, Tensor logits, Tensor offsets, Tensor? grad_output, int admission, int repeats) -> Tensor", kWaits);
+  library.def("_backward_study(Tensor grad_output, Tensor values, Tensor logits, Tensor offsets, int kernel, int switch_length, int repeats) -> (Tensor, Tensor, Tensor)", kWaits);
 }
 TORCH_LIBRARY_IMPL(ragged_pool_cuda, CUDA, library) {
   library.impl("pool", forward_cuda);

@@ -40,7 +40,8 @@ def _pack(values, logits, mask):
     return packed_values, packed_logits, offsets
 
 
-@torch.library.custom_op("ragged_pool_cuda::padded", mutates_args=(), device_types="cuda")
+@torch.library.custom_op("ragged_pool_cuda::padded", mutates_args=(), device_types="cuda",
+                         tags=(torch.Tag.cudagraph_unsafe,))  # It waits on the host.
 def _padded(values: torch.Tensor, logits: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     _check_metadata(values, logits, mask)
     return torch.ops.ragged_pool_cuda.pool.default(*_pack(values, logits, mask))
@@ -61,7 +62,8 @@ def _check_backward_metadata(grad_output, values, logits, mask):
         raise RuntimeError("Padded grad_output must have shape[B,D]")
 
 
-@torch.library.custom_op("ragged_pool_cuda::_padded_backward", mutates_args=(), device_types="cuda")
+@torch.library.custom_op("ragged_pool_cuda::_padded_backward", mutates_args=(), device_types="cuda",
+                         tags=(torch.Tag.cudagraph_unsafe,))  # It waits on the host.
 def _padded_backward(grad_output: torch.Tensor, values: torch.Tensor,
                      logits: torch.Tensor, mask: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
     _check_backward_metadata(grad_output, values, logits, mask)

@@ -136,6 +136,13 @@ This mode wraps the compiled function in PyTorch's own graph capture, which it c
 
 A trial run of the script on December 25, 2026, with ten samples per route and shape, whose times are not part of the study, showed the first two as predicted and the third as a miss. By default PyTorch 2.9.1 hands the launch of a compiled kernel to its static launcher, which turns the handle of the stream into a C `long`. On Windows a `long` has 32 bits. The default stream has the handle 0, which fits. This mode runs on a stream of its own whose handle needed 41 bits, so the first launch stopped with an `OverflowError`. The two native calls never reach that launcher, because they hold no compiled kernel. The prediction stays as it was committed and counts as a miss. The study records one more outcome that has no prediction, the composition with `TORCHINDUCTOR_USE_STATIC_CUDA_LAUNCHER=0`, which launches through Triton. In a trial of that setting the mode recorded two graphs without a skip.
 
+Since December 27, 2026 each operation of the companion that waits on the host has that tag, which PyTorch calls `cudagraph_unsafe`. `ragged_pool_deferred` has none, because it does not wait. What the mode does with a tagged operation depends on `torch._inductor.config.graph_partition`, which torch 2.9.1 switches on unless `TORCHINDUCTOR_GRAPH_PARTITION=0` is set before the import.
+
+1. With the setting on, the mode runs the tagged operation outside its captures, captures the rest of the graph and logs that it split the graph. A call of `pool` without gradients returns the bytes of the eager call. A step with gradients still stops with an error. The native `_backward` returns two tensors, a captured part passes them on, and PyTorch then finds that their memory does not belong to its captures.
+2. With the setting off, the mode captures nothing of a graph that contains a tagged operation and logs the operation's name. The output and the gradients have the bytes of the eager ones. With `ragged_pool_deferred` the forward graph is captured and only the backward graph is not.
+
+The cache that the compiler keeps on disk does not take the tag into account. A graph that was compiled there with an earlier build of the companion fails as before until that cache is cleared. The first prediction above and its result below describe the code before the tag, and a new run of the study script would count that prediction as a miss.
+
 ### Where a miss is likely
 
 1. The 15 microseconds of a replay. If it costs 30, `G` still finishes first on the short shapes and the first floor prediction misses.
