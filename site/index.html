@@ -34,8 +34,9 @@
     <header class="hero">
       <p class="eyebrow">Python, C++ and framework integration</p>
       <h2 class="hero-title">Different group sizes. <br>One summary each.</h2>
-      <p class="lead">A model can receive two items in one group, three in another and none in the next.
-        This small PyTorch layer turns each group into one vector, using learned scores to decide how much each item contributes.</p>
+      <p class="lead">One group holds the vectors <code>[2, 0]</code> and <code>[0, 4]</code>, and the next none.
+        With scores <code>0</code> and <code>log(3)</code>, this layer turns them into <code>[0.5, 3]</code> and <code>[0, 0]</code>.
+        A model learns the scores, which decide how much each item contributes.</p>
       <p>C++ implements the CPU forward and backward operations. Python supplies a readable reference and connects the native operation to training.
         This is a learning and integration project, with no new algorithm, production need or general speed advantage claimed.</p>
       <div class="actions">
@@ -48,10 +49,10 @@
       <a href="ragged-pool-obscur.png" aria-label="Open the full size conceptual pooling diagram">
         <picture>
           <source media="(max-width:680px)" srcset="ragged-pool-obscur-narrow.png">
-          <img src="ragged-pool-obscur.png" width="1800" height="897" alt="Conceptual CPU example: groups with two items, three items or none produce one summary vector each. Softmax turns the scores in a group into weights for a weighted sum. The empty group produces zeros. Gradients reach values and scores. This is not a benchmark.">
+          <img src="ragged-pool-obscur.png" width="1800" height="897" alt="Conceptual CPU example: group 1 has vectors [2,0] and [0,4] with scores 0 and log 3. Softmax makes the weights 0.25 and 0.75, and the weighted sum is [0.5,3]. Group 2 is empty and gives [0,0]. Gradients reach values and scores. This is not a benchmark.">
         </picture>
       </a>
-      <figcaption>The nonempty groups use softmax weights and the empty group returns a zero vector.
+      <figcaption>The first group's vectors get weights 0.25 and 0.75, and the empty group returns zeros.
         First order training reaches values and scores, while offsets describe group boundaries and receive no gradients.
         This is a conceptual illustration, with no measured speed or model quality result.</figcaption>
     </figure>
@@ -60,10 +61,11 @@
       <p class="eyebrow">A small arithmetic example</p>
       <h2 id="numbers-title">Two vectors, one weighted result</h2>
       <p>Take one group with vectors <code>[2, 0]</code> and <code>[0, 4]</code>.
-        Give them scores <code>0</code> and <code>log(3)</code>. Softmax produces weights
-        <code>0.25</code> and <code>0.75</code>.</p>
+        Give them scores <code>0</code> and <code>log(3)</code>.</p>
       <ol class="steps">
-        <li><strong>Normalize within the group.</strong> Maximum subtraction keeps the softmax calculation stable without changing its weights.</li>
+        <li><strong>Normalize within the group.</strong> Subtracting the larger score, <code>log(3)</code>, keeps large scores
+          from overflowing and leaves <code>-log(3)</code> and <code>0</code>. The exponentials <code>1/3</code> and <code>1</code>
+          sum to <code>4/3</code>, giving weights <code>0.25</code> and <code>0.75</code>.</li>
         <li><strong>Weight the features.</strong> One quarter of <code>[2, 0]</code> is <code>[0.5, 0]</code>.
           Three quarters of <code>[0, 4]</code> is <code>[0, 3]</code>.</li>
         <li><strong>Add them.</strong> The group's summary is <code>[0.5, 3]</code>.
@@ -73,8 +75,7 @@
 logits  = [0, log(3)]
 offsets = [0, 2, 2]
 output  ≈ [[0.5, 3], [0, 0]]</code></pre>
-      <p>This worked example has group sizes two and zero. The diagram also names a separate group of three items.
-        These numbers explain the operation. This page performs no native calculation or training in your browser.</p>
+      <p>The diagram follows the same groups. This page performs no native calculation or training in your browser.</p>
       <p>The Python version of this example is in the
         <a href="https://github.com/T92T1914/ragged-pool#ragged-pool">README</a>.
         <a href="https://github.com/T92T1914/ragged-pool/blob/ddf8002cfd351723ff7a9e6c7471a966b8fe33db/src/ragged_pool/reference.py">Inspect the pure PyTorch reference</a>

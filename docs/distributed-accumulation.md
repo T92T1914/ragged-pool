@@ -24,7 +24,7 @@ DDP averaged accumulated gradient
     = gradient(sum_r sum_m S_r,m / G)
 ```
 
-There is no additional division by two. Nor does each microbatch get an equal vote regardless of its number of groups. For example, global microbatch sums of 2 and 12 over one and four groups give complete window loss 14/5=2.8. Averaging their means gives (2/1+12/4)/2=2.5. Both calculations look reasonable until the desired objective is stated.
+There is no additional division by two. Nor does each microbatch get an equal vote regardless of its number of groups. For example, global microbatch sums of 2 and 12 over one and four groups give complete window loss 14/5=2.8. Averaging their means gives (2/1+12/4)/2=2.5.
 
 The consumer collectively establishes the two global counts before backward, clears gradients once, accumulates both contributions and takes one momentum SGD step. Parameters and optimizer momentum stay unchanged through the microbatches. It checks two updates, so momentum continuity and gradient clearing between windows matter.
 

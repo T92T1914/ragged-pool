@@ -25,8 +25,8 @@ FILES = {
     "docs/ragged-pool-obscur-narrow.png": "ragged-pool-obscur-narrow.png",
 }
 ASSETS = {
-    "ragged-pool-obscur.png": "326819856e97d9489970a70eb7625b270e0dd6847088945c51c4b2650dc183eb",
-    "ragged-pool-obscur-narrow.png": "60265dca1630e7821cdee39f380a857e81f18cf91c7ebd1fa827c38edc4d8d8a",
+    "ragged-pool-obscur.png": "9bab70c7ef010bdb3196afcb51bfc6ac0aea4896fa91d788712c571603985667",
+    "ragged-pool-obscur-narrow.png": "6915300b5c84a9378dd8d9b07b912245a10e9d4666b5766783bb0070ecbb2ba1",
 }
 
 

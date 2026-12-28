@@ -17,7 +17,7 @@ buffer = 0.8 * previous_buffer + gradient
 parameter = parameter - 0.03 * buffer
 ```
 
-The first buffer starts from the first gradient. Dampening, weight decay and Nesterov are disabled. Foreach, differentiable and fused SGD are false. A model with correct weights but missing momentum can produce the correct next prediction and gradient, then take the wrong update. Optimizer state is part of this training trajectory.
+The first buffer starts from the first gradient. Dampening, weight decay and Nesterov are disabled. Foreach, differentiable and fused SGD are false. A control with momentum reset matched the next prediction and gradient exactly, then its largest parameter error after updating was at least 0.024.
 
 The target model is placed before optimizer construction. Admission validates all known schema fields, tensors and live parameter bindings before either load. The model uses `load_state_dict(..., strict=True, assign=False)`. The optimizer receives cloned state. Exact checks inspect restored values, target device/dtype, stable parameter objects and storage disjoint from the checkpoint. PyTorch 2.9.1 maps optimizer state by parameter order and casts floating state to each target parameter's device/dtype. Parameter names alone do not control loading. See the [pinned implementation](https://github.com/pytorch/pytorch/blob/v2.9.1/torch/optim/optimizer.py) and [loading API](https://docs.pytorch.org/docs/2.9/generated/torch.optim.Optimizer.load_state_dict.html).
 

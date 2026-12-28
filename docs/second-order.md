@@ -19,7 +19,7 @@ dS/dl_i = p_i*dot(g, a_i-H+(b_i-b_bar)*(v_i-y))
 
 These are the three outputs of `ragged_pool::_double_backward`. Stable maximum subtracted weights and the pooled vector are recomputed from saved inputs. Centered factors and float64 accumulation reduce avoidable cancellation before casting results to the input dtype. This is an implementation choice, not an error bound for every upstream magnitude.
 
-The derivative with respect to `g` matters. A prediction head can make `g` depend on its trainable parameters. Returning only value/logit derivatives would lose part of that model's gradient. For a scalar example with weights `[1/4,3/4]` and prediction `w*y`, the penalty `0.5*sum((d prediction/d values)**2)` equals `1.25` at `w=2`, and its derivative with respect to `w` is also `1.25`. A unit test checks both values directly.
+A prediction head can make `g` depend on its trainable parameters. Returning only value/logit derivatives would lose part of that model's gradient. For a scalar example with weights `[1/4,3/4]` and prediction `w*y`, the penalty `0.5*sum((d prediction/d values)**2)` equals `1.25` at `w=2`, and its derivative with respect to `w` is also `1.25`. A unit test checks both values directly.
 
 An empty group writes zero to its `dS/dg` row and has no item derivatives. A singleton writes `a` to that row and zero value/logit derivatives. Ordinary noncontiguous, sliced, negative view and expanded zero stride `a`, `b` and `g` are normalized internally with `resolve_neg().contiguous()`. This does not broaden the original forward layout contract. Original forward metadata is checked before Negative dispatch materializes tensors. Unbounded or nonfinite upstreams can still overflow or propagate nonfinite results.
 
