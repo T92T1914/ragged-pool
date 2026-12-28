@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = "ddf8002cfd351723ff7a9e6c7471a966b8fe33db"
 THEME = "7a57fe750ff50205a17e1d342106a0d3f2777159"
-FIGURE = "bb59fe1aba6297458bed1478c43aabe72c220c64"
+FIGURE = "f5652494b4d09d69ffdda394efa1d9b2c9b31594"
 STUDY = "95dbbc68126f5f8c94c68aaf74b3d59109dede26"
 RECEIPT = "docs/ragged-pool-rendering.json"
 RENDERER = "docs/render_pooling_example.py"
