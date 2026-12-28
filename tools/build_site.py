@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = "ddf8002cfd351723ff7a9e6c7471a966b8fe33db"
 THEME = "7a57fe750ff50205a17e1d342106a0d3f2777159"
-FIGURE = "bb59fe1aba6297458bed1478c43aabe72c220c64"
+FIGURE = "f5652494b4d09d69ffdda394efa1d9b2c9b31594"
 STUDY = "95dbbc68126f5f8c94c68aaf74b3d59109dede26"
 RECEIPT = "docs/ragged-pool-rendering.json"
 RENDERER = "docs/render_pooling_example.py"
@@ -25,8 +25,8 @@ FILES = {
     "docs/ragged-pool-obscur-narrow.png": "ragged-pool-obscur-narrow.png",
 }
 ASSETS = {
-    "ragged-pool-obscur.png": "326819856e97d9489970a70eb7625b270e0dd6847088945c51c4b2650dc183eb",
-    "ragged-pool-obscur-narrow.png": "60265dca1630e7821cdee39f380a857e81f18cf91c7ebd1fa827c38edc4d8d8a",
+    "ragged-pool-obscur.png": "9bab70c7ef010bdb3196afcb51bfc6ac0aea4896fa91d788712c571603985667",
+    "ragged-pool-obscur-narrow.png": "6915300b5c84a9378dd8d9b07b912245a10e9d4666b5766783bb0070ecbb2ba1",
 }
 
 

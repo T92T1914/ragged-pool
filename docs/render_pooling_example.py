@@ -49,21 +49,22 @@ FEATURES = {"kern": True, "liga": False, "calt": False, "clig": False}
 TITLE = "Ragged Pooling for PyTorch"
 SUBTITLE = "One summary vector per group"
 CARDS = (
-    ("1. Groups", ("Two items, three items or none.",
-                   "Each item has a value and a score.")),
-    ("2. Softmax", ("Scores in a group become weights.",
-                    "An empty group has no weights.")),
-    ("3. Weighted sum", ("One vector per group.",
-                         "An empty group gives zeros.",
+    ("1. Groups", ("Group 1 has [2,0] and [0,4] with scores 0 and log 3.",
+                   "Group 2 is empty.")),
+    ("2. Softmax", ("exp(0)=1.",
+                    "exp(log 3)=3.",
+                    "The weights are 0.25 and 0.75.")),
+    ("3. Weighted sum", ("0.25×[2,0] + 0.75×[0,4] = [0.5,3]",
+                         "Group 2 gives [0,0].",
                          "Gradients reach values and scores.")),
 )
 FOOTER = ("CPU layer in C++ for PyTorch, with packed and padded inputs and "
           "first order gradients. A conceptual example, not a benchmark or a model "
           "quality result.")
 DESCRIPTION = (
-    "Groups with two items, three items or none. Softmax turns the scores in "
-    "each nonempty group into weights. A weighted sum gives one vector per "
-    "group, and an empty group gives zeros. Gradients reach values and scores. "
+    "Group 1 has vectors [2,0] and [0,4] with scores 0 and log 3. Softmax makes "
+    "the weights 0.25 and 0.75, and the weighted sum is [0.5,3]. Group 2 is "
+    "empty and gives [0,0]. Gradients reach values and scores. "
     "A conceptual example of the CPU layer, not a benchmark or a model quality "
     "result."
 )

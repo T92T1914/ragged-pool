@@ -38,7 +38,7 @@ The unpreconditioned recurrence starts with `s=0`, `r=b` and `p=r`. Each iterati
 
 The example local helper admits CPU strided float32/float64 flat vectors with 1 through 32 entries and 1 through 32 iterations. Damping is finite and nonnegative. Absolute and relative tolerances are finite and positive, with relative tolerance below one. Original right hand side contents and versions remain unchanged. The callback receives an owned direction, whose mutation is detected. Its result must match shape, dtype, CPU strided layout and finite value requirements before the solver owns it.
 
-Before dividing, the helper checks that `p dot A(p)` is finite, positive and sufficiently separated from numerical zero relative to the declared scale. A true Hessian can be indefinite. Adding a positive lambda does not automatically make it positive definite. Tests include a negative eigendirection for which positive damping remains insufficient. Positive encountered products do not certify the complete operator's spectrum.
+Before dividing, the helper checks that `p dot A(p)` is finite, positive and sufficiently separated from numerical zero relative to the declared scale. In one test H is `diag(-2,3)`, b is `[1,0]` and lambda is 1. The curvature along b is then still -1, and the solve stops with `nonpositive_curvature`. Positive encountered products do not certify the complete operator's spectrum.
 
 The stopping threshold is `atol + rtol*norm(b)`. A small recursively updated residual is only a convergence candidate. Acceptance requires a fresh product at the returned solution and the same threshold:
 
@@ -47,7 +47,7 @@ true_residual = b - A(s)
 norm(true_residual) <= atol + rtol*norm(b)
 ```
 
-Stopping norms use scaled `math.hypot` over the bounded CPU vector. Squaring first can erase a tiny nonzero residual or overflow before a square root. The scalar dot products accumulate in float64 and can still underflow or overflow, producing an unsuccessful numerical outcome rather than a full range convergence guarantee. A regression retains a tiny identity system case that the initial squared norm implementation falsely accepted.
+Stopping norms use scaled `math.hypot` over the bounded CPU vector. Squaring `1e-200` gives zero in float64, and squaring a large entry can overflow. The scalar dot products accumulate in float64 and can still underflow or overflow, producing an unsuccessful numerical outcome rather than a full range convergence guarantee. The initial squared norm implementation falsely accepted an identity system with `b = 1e-200`, now a regression test.
 
 The final product counts toward a hard budget of `max_iterations + 1`, consisting of at most one product per iteration and one final check. A disagreement between recursive and true residuals refuses convergence. The solver does not retune damping, restart, expand the budget or quietly relax tolerances.
 

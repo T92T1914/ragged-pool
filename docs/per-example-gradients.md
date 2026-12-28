@@ -38,7 +38,7 @@ The threshold is `1.0`. The norm joins all parameter blocks for an example. Clip
 
 Native gradients retain the model's float32 or float64 dtype. The clipping helper converts gradients to float64 for the norm, scaling and averaging, then casts each mean once to the parameter dtype. Float32 rounding therefore happens when the final optimizer gradient is formed. This deliberate local arithmetic conversion does not move model inputs or parameters to another device or change the pooling contract. The means are assigned to `.grad` before SGD takes a step.
 
-Two small vectors show why clipping happens before the mean. With gradients `[2,0]` and `[0,0.5]` and threshold one, the mean of clipped gradients is `[0.5,0.25]`. Their unmodified mean is `[1,0.25]`. Clipping that mean gives approximately `[0.9701,0.2425]`, a different result. A second distinction is the joint norm: blocks containing `1.2` and `1.6` have combined norm two, so joint clipping produces `0.6` and `0.8`. Clipping each scalar block independently would produce `1` and `1`.
+With gradients `[2,0]` and `[0,0.5]` and threshold one, the mean of clipped gradients is `[0.5,0.25]`. Their unmodified mean is `[1,0.25]`. Clipping that mean gives approximately `[0.9701,0.2425]`, a different result. A second distinction is the joint norm: blocks containing `1.2` and `1.6` have combined norm two, so joint clipping produces `0.6` and `0.8`. Clipping each scalar block independently would produce `1` and `1`.
 
 ## Chunk the backward selectors
 

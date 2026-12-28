@@ -13,7 +13,7 @@
     }
   },
   "inputs_sha256_lf": {
-    "docs/render_pooling_example.py": "61b67777e8f13a1febe2e44fb7c4f864638e235a9e2b6e8c312b92f63652c7c3"
+    "docs/render_pooling_example.py": "95afd4e4e6de35775492d0f164f82cfe12230f8ba6ab416df022c15abf5f54ea"
   },
   "fonts": {
     "Regular": {
@@ -51,21 +51,21 @@
       "labels_within_canvas": 20,
       "rendered_card_lines": [
         [
-          "Two items, three items",
-          "or none.",
-          "Each item has a value",
-          "and a score."
+          "Group 1 has [2,0] and",
+          "[0,4] with scores 0",
+          "and log 3.",
+          "Group 2 is empty."
         ],
         [
-          "Scores in a group",
-          "become weights.",
-          "An empty group has",
-          "no weights."
+          "exp(0)=1.",
+          "exp(log 3)=3.",
+          "The weights are 0.25",
+          "and 0.75."
         ],
         [
-          "One vector per group.",
-          "An empty group gives",
-          "zeros.",
+          "0.25\u00d7[2,0] +",
+          "0.75\u00d7[0,4] = [0.5,3]",
+          "Group 2 gives [0,0].",
           "Gradients reach",
           "values and scores."
         ]
@@ -75,20 +75,22 @@
     },
     "narrow": {
       "width": 960,
-      "height": 1576,
-      "labels_within_canvas": 17,
+      "height": 1710,
+      "labels_within_canvas": 19,
       "rendered_card_lines": [
         [
-          "Two items, three items or none.",
-          "Each item has a value and a score."
+          "Group 1 has [2,0] and [0,4] with",
+          "scores 0 and log 3.",
+          "Group 2 is empty."
         ],
         [
-          "Scores in a group become weights.",
-          "An empty group has no weights."
+          "exp(0)=1.",
+          "exp(log 3)=3.",
+          "The weights are 0.25 and 0.75."
         ],
         [
-          "One vector per group.",
-          "An empty group gives zeros.",
+          "0.25\u00d7[2,0] + 0.75\u00d7[0,4] = [0.5,3]",
+          "Group 2 gives [0,0].",
           "Gradients reach values and scores."
         ]
       ],
@@ -97,9 +99,9 @@
     }
   },
   "outputs_sha256": {
-    "docs/ragged-pool-obscur-narrow.png": "60265dca1630e7821cdee39f380a857e81f18cf91c7ebd1fa827c38edc4d8d8a",
-    "docs/ragged-pool-obscur-narrow.svg": "263c300db009a846ad1250e30222de7fefc20b48466212316963631c9b73556d",
-    "docs/ragged-pool-obscur.png": "326819856e97d9489970a70eb7625b270e0dd6847088945c51c4b2650dc183eb",
-    "docs/ragged-pool-obscur.svg": "9b6189fb2b1717181fa68ffaa35925c0164d2fd4f13b9fecb9f42848428d1e95"
+    "docs/ragged-pool-obscur-narrow.png": "6915300b5c84a9378dd8d9b07b912245a10e9d4666b5766783bb0070ecbb2ba1",
+    "docs/ragged-pool-obscur-narrow.svg": "97b5333e4d650c6880d71202b474741c1c4feffd88604c26dd85e7b3c805970f",
+    "docs/ragged-pool-obscur.png": "9bab70c7ef010bdb3196afcb51bfc6ac0aea4896fa91d788712c571603985667",
+    "docs/ragged-pool-obscur.svg": "bd5ab2362a8496fa46e02b32a4332d1a2a19ddc8673f35b9bda31b6b9548ac3d"
   }
 }

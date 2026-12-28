@@ -2,7 +2,7 @@
 
 # Ragged Pooling for PyTorch
 
-Groups of feature vectors can contain different numbers of items. `ragged_pool(values, logits, offsets)` combines each group into one vector using softmax weights. C++ runs the CPU forward and backward operations. Python supplies a readable reference and connects the operation to PyTorch training.
+`ragged_pool(values, logits, offsets)` combines each group of feature vectors into one vector using softmax weights. A group of `[2,0]` and `[0,4]` with scores 0 and log(3) becomes `[0.5,3]`, and an empty group becomes `[0,0]`. C++ runs the CPU forward and backward operations. Python supplies a readable reference and connects the operation to PyTorch training.
 
 This is a small framework integration and learning project. Ordinary PyTorch composition already expresses the operation. It does not claim a new algorithm, a production requirement or a general performance advantage.
 
@@ -14,11 +14,11 @@ then use the [installed CPU example](docs/install.md) to run it locally.
 <a href="https://t92t1914.github.io/ragged-pool/#worked-example">
 <picture>
   <source media="(max-width: 680px)" srcset="docs/ragged-pool-obscur-narrow.png">
-  <img src="docs/ragged-pool-obscur.png" alt="Groups with two, three and no items produce one summary vector per group. Softmax weights determine the weighted sum. Empty groups produce zeros. Training sends gradients back to values and scores. Conceptual CPU example, not a benchmark." width="1800">
+  <img src="docs/ragged-pool-obscur.png" alt="Group 1 has vectors [2,0] and [0,4] with scores 0 and log 3. Softmax makes the weights 0.25 and 0.75, and the weighted sum is [0.5,3]. Group 2 is empty and gives [0,0]. Gradients reach values and scores. Conceptual CPU example, not a benchmark." width="1800">
 </picture>
 </a>
 
-Different group sizes produce one summary vector each. This is a conceptual illustration of the CPU layer, not a benchmark. [Diagram source](docs/render_pooling_example.py) and its [rendering receipt](docs/ragged-pool-rendering.json).
+The diagram follows the two groups of the code below. [Diagram source](docs/render_pooling_example.py) and its [rendering receipt](docs/ragged-pool-rendering.json).
 
 ```python
 import torch
@@ -40,9 +40,9 @@ The native code uses maximum subtraction for stable softmax and float64 accumula
 
 Start with the [v0.2.0 downloads and installed example](docs/install.md). The Windows CPU wheel installs without a compiler. It requires x64 CPython 3.11.8 and the exact PyTorch 2.9.1+cpu dependency. [Release notes](docs/releases/v0.2.0.md) explain what the assets contain and which results remain historical.
 
-Building the Windows extension requires an existing Visual Studio C++ toolchain and Windows SDK, using MSVC 19.44 and C++17. The [ordinary Linux source distribution route](docs/linux-cpu.md) uses Ubuntu 24.04 x86-64 and GCC 13 with the same Python, PyTorch and C++ standard. Each route records its own CI result. Neither promises ABI compatibility across versions or compatibility with other platforms. No CUDA toolchain is needed for the default CPU package.
+Building the Windows extension requires an existing Visual Studio C++ toolchain and Windows SDK, using MSVC 19.44 and C++17. The [ordinary Linux source distribution route](docs/linux-cpu.md) uses Ubuntu 24.04 x86-64 and GCC 13 with the same Python, PyTorch and C++ standard. Neither promises ABI compatibility across versions or compatibility with other platforms. No CUDA toolchain is needed for the default CPU package.
 
-On Windows, Inductor in PyTorch 2.9.1 puts the paths of its generated C++ source and output into the MSVC command without quotes, so a space anywhere in its cache path breaks that build. Keep `TORCHINDUCTOR_CACHE_DIR` in a folder whose path holds no space. `examples/cpu_cost.py --compile` does this for its own probe. It keeps each cache beside its output when that path holds no space, uses a new temporary folder when it does, and takes `--cache-root` to name the folder instead. With the pinned 2.9.1 CPU package and MSVC 19.44, both of its compiled attempts then completed from an output folder with a space and matched eager within the float32 tolerance.
+On Windows, Inductor in PyTorch 2.9.1 puts the paths of its generated C++ source and output into the MSVC command without quotes. In the [CPU study](docs/cpu-study.md) of October 20, 2026 MSVC split such a path at its spaces and stopped with fatal error C1083. Keep `TORCHINDUCTOR_CACHE_DIR` in a folder whose path holds no space. `examples/cpu_cost.py --compile` does this for its own probe. It keeps each cache beside its output, or in a new temporary folder when that path holds a space, and `--cache-root` names another folder. With the pinned 2.9.1 CPU package and MSVC 19.44, both of its compiled attempts then completed from an output folder with a space and matched eager within the float32 tolerance.
 
 From PowerShell at the checkout, create an isolated environment. Replace the example environment paths as needed. Install PyTorch from its official CPU wheel index before building. The explicit `--no-build-isolation` uses that pinned environment, and `--no-deps` prevents the package build from choosing another framework wheel.
 
@@ -63,7 +63,7 @@ cmd.exe /d /c $build
 
 Adjust the Visual Studio path if your existing installation lives elsewhere. `vcvars64.bat` and `DISTUTILS_USE_SDK=1` apply to that child build process. They do not change the machine's global compiler settings. Native compilation is serial and the linker uses at most two code generation threads.
 
-`examples/train_sets.py` uses explicitly synthetic groups, learned importance logits and a seeded model. It compares native and reference outputs, gradients and a real optimizer step from the same starting parameters. It demonstrates training integration. Its loss is not a model quality or accuracy result.
+`examples/train_sets.py` uses explicitly synthetic groups, learned importance logits and a seeded model. It compares native and reference outputs, gradients and a real optimizer step from the same starting parameters. Its loss is not a model quality or accuracy result.
 
 For an installed consumer check, create a second fresh virtual environment outside the checkout, install the same pinned dependencies and the wheel there, copy `examples/train_sets.py` to a separate directory and run it from that directory. Do not add the checkout to `PYTHONPATH`. The example reports its installed module path.
 
@@ -72,18 +72,19 @@ For an installed consumer check, create a second fresh virtual environment outsi
 | What to inspect | Example and evidence |
 | --- | --- |
 | A native operation inside an ordinary model | `examples/train_sets.py` takes a real optimizer step and compares outputs, gradients and updated parameters with the readable reference. Begin with [the tensor contract](docs/contract.md) and [initial acceptance](docs/acceptance.md). |
-| Derivatives and framework integration | [Native second derivatives](docs/second-order.md) support an input gradient penalty. The separate [functional HVP example](docs/hessian-vector-products.md) checks how a trained loss gradient changes along a direction. Each route has its own admitted composition. |
-| A distributed training update | Start with [two rank Linux CPU training](docs/distributed-cpu.md), then follow the [shared numerical admission example](docs/distributed-admission.md). Unequal groups, wrong objective controls and a deliberate fault after backward expose different correctness questions. |
+| Derivatives and framework integration | [Native second derivatives](docs/second-order.md) support an input gradient penalty. The separate [functional HVP example](docs/hessian-vector-products.md) checks how a trained loss gradient changes along a direction. |
+| A distributed training update | Start with [two rank Linux CPU training](docs/distributed-cpu.md), then follow the [shared numerical admission example](docs/distributed-admission.md). For squared error sums of 2 and 12 on ranks with two and three groups, the mean is 14/5=2.8, and averaged rank means give 2.5. |
 
 The distributed examples use cooperating CPU workers on one qualified Linux
-host. Windows Gloo failed before training and remains adverse evidence.
+host. On Windows, PyTorch's Gloo transport stopped before training with
+`unsupported gloo device`.
 Numerical agreement between live ranks does not establish crash recovery,
 malicious peer protection, secure transport or multinode/GPU training.
 
 ## More examples
 
-The [examples guide](docs/examples.md) keeps the detailed descriptions, commands
-and limitations together. Use the route that matches the question:
+The [examples guide](docs/examples.md) keeps the descriptions, commands
+and limitations together:
 
 <a id="pool-a-padded-batch"></a>
 
@@ -146,11 +147,12 @@ and [complete call note](cuda/COMPLETE_CALL.md) add a parallel forward kernel, a
 parallel admission check and a parallel backward kernel, now the companion's
 defaults, with every prediction committed before it was timed on that card and
 no general speed claim. The complete call study held 66 of its 73 predictions.
-In its forward plus backward step the eager PyTorch composition finished first,
-as predicted, on one of the fourteen shapes, Skewed full batch. A third forward
+Eager PyTorch finished a forward plus backward step first on one of the fourteen
+shapes, as predicted, in 1.64 milliseconds against the companion's 1.99. There
+one group holds 3969 of the 4096 items. A third forward
 kernel, written in Triton, is an option and not the default. In its
-[study](cuda/TRITON_KERNEL.md#results) 19 of 29 predictions held. All 29 were
-committed, together with the cost model, before the first timing run. A separate
+[study](cuda/TRITON_KERNEL.md#results) 19 of 29 predictions held, all 29
+committed before the first timing run. A separate
 forward route can be captured in a CUDA graph. In its
 [study](cuda/CUDA_GRAPH.md#results) 22 of 48 predictions held, and the captured
 call with its copies and its status read took longer than the default call on
@@ -183,8 +185,8 @@ gradients.
 
 The declared `aot_eager` paths exercise graph capture and autograd integration.
 Fake tensor implementations describe forward and private backward outputs
-without reading numerical contents. These checks do not imply optimized code
-generation or a speed advantage. The [full verification notes](docs/examples.md#what-the-checks-mean)
+without reading numerical contents. `aot_eager` does not generate
+optimized code. The [full verification notes](docs/examples.md#what-the-checks-mean)
 retain the separate Inductor outcome, generated cases and native diagnostic limits.
 
 The [Windows wheel](.github/workflows/cpu.yml),

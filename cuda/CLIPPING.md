@@ -17,7 +17,7 @@ mean_gradient[p] = sum_i(scale[i] * gradient[i,p]) / B
 
 The demonstration fixes C=1, learning rate 0.03 and momentum 0, with foreach/fused false. Norms, scaling and accumulation use float64. Each completed mean is divided by global group count B and cast once to the model dtype. There is no epsilon adjustment. The helper refuses invalid thresholds, nonfinite gradients and overflowing squared norms. A nonzero vector whose squared norm underflows to zero is also refused rather than mistaken for an exact zero vector.
 
-One norm covers all 25 scalar parameters. Clipping each parameter block separately defines another update. Blocks containing 3 and 4 have joint norm 5, so threshold 1 produces 0.6 and 0.8. Independent scalar clipping would produce 1 and 1. Clipping before the mean also differs from clipping the mean: opposing vectors can have a small average while each individual contribution still needs scaling. The executed controls retain those differences.
+One norm covers all 25 scalar parameters. Clipping each parameter block separately defines another update. Blocks containing 3 and 4 have joint norm 5, so threshold 1 produces 0.6 and 0.8. Independent scalar clipping would produce 1 and 1. Clipping before the mean also differs from clipping the mean. Gradients 2 and -3 clip to 1 and -1 and average 0. Clipping their mean leaves -0.5.
 
 Empty groups count in B. Their pooled vectors and encoder/scorer/head weight gradients are zero, but the scalar head bias can receive a loss gradient. In update one, the empty group's unmodified head bias derivative is approximately 4.8. Omitting it or dividing by item count would change the intended optimizer input. Singleton groups have zero scorer weight gradient because one softmax weight is always one.
 
